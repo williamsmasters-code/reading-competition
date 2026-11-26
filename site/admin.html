@@ -74,15 +74,14 @@
       <input type="hidden" name="id">
       <label>Student name<input name="student_name" maxlength="120" required autocomplete="off"></label>
       <label>School<input name="school" maxlength="120" list="schools" autocomplete="off"></label>
-      <input type="hidden" name="item_id">
       <label>Date<input name="reading_date" type="date"></label>
-      <label>Round<select name="round_no" id="rform-round"></select></label>
+      <fieldset class="full rform-rounds" id="rform-roundsbox"><legend>Reads in these rounds</legend><div id="rform-rounds"></div></fieldset>
       <label>District<select name="district_id" id="rform-district"></select></label>
       <p class="small full" id="rform-item"></p>
       <div class="full"><button class="btn" type="submit" id="rform-save">Save reader</button> <button class="btn ghost" type="button" id="rform-cancel">Clear form</button></div>
     </form>
     <datalist id="schools"></datalist>
-    <p class="small">Substitute keeps the reader's place in the running order and swaps in the new name. Removing a reader asks you to confirm first.</p>
+    <p class="small">Substitute keeps the reader's place in each round's running order and swaps in the new name. Removing a reader asks you to confirm first.</p>
   </section>
 
   <div id="setup" role="tabpanel" aria-label="Competition setup" hidden></div>

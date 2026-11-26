@@ -484,3 +484,21 @@ ul.crits{list-style:none}
 @media (prefers-reduced-motion: reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media print{.tabs,.topbar,.demo-bar,.total-bar .bar-acts,.footer .btn{display:none!important}}
 .login #login-hint{margin:-.35rem 0 .3rem}
+/* Multi-round (v1.2.6): round headings, round chips, Edit details round lines, new-reader round boxes */
+.round-h{color:#CE1126;font-size:1.05rem;margin:1rem 0 .4rem}
+.round-h:first-child{margin-top:.2rem}
+.rsum{display:inline-flex;flex-wrap:wrap;gap:.3rem;margin-top:.3rem}
+.rsum .chip{font-size:.74rem}
+.chip.r{background:#DDF0FA;color:#0D3B52}
+.chip.r.no{background:#EEE;color:#777;text-decoration:line-through}
+.rline{display:grid;grid-template-columns:auto 1fr;gap:.35rem .7rem;align-items:center;border:2px solid #F0D48A;background:#fff;border-radius:.9rem;padding:.55rem .7rem;margin:.45rem 0}
+.rline.off{background:#F4EFE3}
+.rline .chk{font-size:.95rem;display:flex}
+.rline .chk input{accent-color:#007A3D}
+.rline select{grid-column:1/-1;min-height:46px;border:2px solid #D4A84B;border-radius:.7rem;padding:.3rem .5rem;font:inherit;font-weight:700;background:#fff;width:100%}
+.rline select:disabled{opacity:.5}
+.rline .st{justify-self:end;text-align:right}
+.rform-rounds{border:2px solid #F0D48A;border-radius:.9rem;padding:.5rem .8rem;display:flex;flex-direction:column;gap:.3rem}
+.rform-rounds legend{font-weight:800;padding:0 .3rem}
+.rform-rounds .chk{display:flex;min-height:44px}
+.rdlist .orow .li-main{flex:1 1 14rem}

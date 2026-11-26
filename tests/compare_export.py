@@ -12,13 +12,14 @@ def style(c):
             a.horizontal, a.vertical, a.wrap_text, c.number_format)
 def dvs(ws):
     return sorted((d.type, (d.formula1 or '').replace(' ', ''), str(d.sqref), d.allow_blank) for d in ws.data_validations.dataValidation)
-def compare(path, expect_n, mixed=False):
+def compare(path, expect_n, mixed=False, names=None, first=None):
     o = openpyxl.load_workbook(ORIG); e = openpyxl.load_workbook(path)
     probs = []; checked = 0
     if len(e.worksheets) != expect_n: probs.append('sheet count %d != %d' % (len(e.worksheets), expect_n))
     for i, ws in enumerate(e.worksheets):
         src = o.worksheets[min(i, len(o.worksheets) - 1)]
-        if i < len(o.worksheets) and ws.title != src.title: probs.append('name %s != %s' % (ws.title, src.title))
+        want = names[i] if names else (src.title if i < len(o.worksheets) else None)
+        if want and ws.title != want: probs.append('name %s != %s' % (ws.title, want))
         m1 = sorted(str(m) for m in src.merged_cells.ranges); m2 = sorted(str(m) for m in ws.merged_cells.ranges)
         if m1 != m2: probs.append('%s merged differ: missing %s extra %s' % (ws.title, set(m1) - set(m2), set(m2) - set(m1)))
         for col, dim in src.column_dimensions.items():
@@ -33,7 +34,8 @@ def compare(path, expect_n, mixed=False):
                 s1, s2 = style(c), style(c2)
                 if merged_inner and s1[8:12] == s2[8:12] and s1[6:8] == s2[6:8]: s1, s2 = s1[6:12], s2[6:12]   # hidden cell inside a merge: only fill + borders are visible
                 if s1 != s2: probs.append('%s %s style %s != %s' % (ws.title, c.coordinate, s2, s1))
-                if isinstance(c.value, str) and c.value.startswith('=') and c2.value != c.value and not (mixed and c.coordinate == 'J3' and isinstance(c2.value, str) and not c2.value.startswith('=')): probs.append('%s %s formula %r != %r' % (ws.title, c.coordinate, c2.value, c.value))
+                fv = c.value.replace("'R1 Student 1'!", "'%s'!" % first) if (first and isinstance(c.value, str)) else c.value
+                if isinstance(c.value, str) and c.value.startswith('=') and c2.value != fv and not (mixed and c.coordinate == 'J3' and isinstance(c2.value, str) and not c2.value.startswith('=')): probs.append('%s %s formula %r != %r' % (ws.title, c.coordinate, c2.value, fv))
                 if c.coordinate[0] in 'AB' and c.value is not None and c.coordinate not in ('B4',) and c2.value != c.value and not (isinstance(c.value, float) and c2.value == int(c.value)):
                     probs.append('%s %s label %r != %r' % (ws.title, c.coordinate, c2.value, c.value))
         d1, d2 = dvs(src), dvs(ws)
@@ -59,4 +61,7 @@ n += compare('out/export_8_readers.xlsx', 8)
 n += compare('out/export_4_readers.xlsx', 4)
 # a reader in a different (named) round gets the round name typed into J3 instead of the =Sheet1!J3 formula
 n += compare('out/export_setup_mix.xlsx', 6, mixed=True)
+# multi-round: one tab per reader per round, named R<round> Student <n>; Round 2 tabs get "Round 2" typed in J3
+n += compare('out/export_multi_round.xlsx', 6, mixed=True, names=['R1 Student %d' % k for k in (1, 2, 3)] + ['R2 Student %d' % k for k in (1, 2, 3)])
+n += compare('out/export_round2_only.xlsx', 3, names=['R2 Student %d' % k for k in (1, 2, 3)], first='R2 Student 1')
 sys.exit(1 if n else 0)

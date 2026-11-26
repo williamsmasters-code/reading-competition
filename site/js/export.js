@@ -1,7 +1,8 @@
 // Excel export: one workbook per panel judge, laid out EXACTLY like "Judge1 Readers.xlsx".
 // It opens the blanked copy of that workbook (assets/score-sheet-template.xlsx) and writes the
 // values straight into the sheet XML, so every style, merged cell, column width, dropdown,
-// formula and print setting stays byte-for-byte as in the original. One sheet per reader:
+// formula and print setting stays byte-for-byte as in the original. One sheet per reader per
+// round, named "R<round> Student <n>" (n = place in that round's running order):
 // scores go in column H and comments in column I (top-left of the merged I:L cells) of the
 // criterion rows, which are found as the rows whose column A holds 1, 2, 3 ...
 // Header cells: C3 item, C4 student, C5 date, C6 school, J3 round, J5 district, J7 judge.
@@ -153,6 +154,23 @@
         sheets.push({ tag, name, rid, path });
       }
     }
+    // name each tab after its reader's round and place (readers[i].sheetName, e.g. "R2 Student 3").
+    // Sheets 2+ point at sheet 1 in their J3 / J7 formulas, so a new sheet-1 name is carried into them.
+    const quoteName = (n) => "'" + String(n).replace(/'/g, "''") + "'";
+    const oldFirst = sheets[0].name; let newFirst = oldFirst;
+    for (let i = 0; i < readers.length; i++) {
+      const want = readers[i].sheetName; if (!want || want === sheets[i].name) continue;
+      const tag = sheets[i].tag.replace(/name="[^"]*"/, 'name="' + xesc(want) + '"');
+      wbx = wbx.replace(sheets[i].tag, tag); sheets[i].tag = tag; sheets[i].name = want; if (i === 0) newFirst = want;
+    }
+    if (newFirst !== oldFirst) {
+      const from = [quoteName(oldFirst) + '!', xesc(quoteName(oldFirst)) + '!', quoteName(oldFirst).replace(/'/g, '&apos;') + '!'];
+      for (let i = 1; i < sheets.length; i++) {
+        let x = await zip.file(sheets[i].path).async('string');
+        from.forEach((f) => { x = x.split(f).join(xesc(quoteName(newFirst)) + '!'); });
+        zip.file(sheets[i].path, x);
+      }
+    }
     zip.file('xl/workbook.xml', wbx); zip.file('xl/_rels/workbook.xml.rels', rels); zip.file('[Content_Types].xml', ct);
     const round1 = readers[0].round || '';
     for (let i = 0; i < readers.length; i++) {
@@ -169,8 +187,10 @@
     return {
       judgeName: p.full_name || '',
       criteria: s.criteria.map((c) => c.text),
-      readers: s.readers.map((r) => Object.assign({}, r, {
-        scores: s.criteria.map((c) => { const x = s.scores.find((y) => y.reader_id === r.id && y.judge_id === judgeId && y.criterion_id === c.id) || {}; return { score: x.score == null ? null : x.score, comment: x.comment || '' }; })
+      // one sheet per entry (reader in a round), Round 1 first, each round in running order
+      readers: (s.entries || []).map((r) => Object.assign({}, r, {
+        sheetName: 'R' + r.round_no + ' Student ' + ((s.entries || []).filter((e) => e.round_no === r.round_no).indexOf(r) + 1),
+        scores: s.criteria.map((c) => { const x = s.scores.find((y) => y.entry_id === r.id && y.judge_id === judgeId && y.criterion_id === c.id) || {}; return { score: x.score == null ? null : x.score, comment: x.comment || '' }; })
       }))
     };
   }
@@ -188,22 +208,25 @@
     const p = (s.profiles || []).find((x) => x.id === judgeId) || {};
     download(blob, safe(label) + ' - ' + safe(p.full_name) + ' Readers.xlsx');
   }
-  async function summaryWorkbook(s) { // a simple extra: the ranking with each judge's total
+  async function summaryWorkbook(s) { // a simple extra: the ranking with each round's and each judge's total
     const ExcelJS = await loadScript(EXCELJS, 'ExcelJS');
     const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Results');
     const P = root.MC.panelRows(s);
     ws.addRow(['Michelle Coy Reading Competition: final results']).font = { bold: true, size: 14 };
     ws.addRow(['Posted ' + root.MC.fmtStamp(s.final.published_at)]);
     ws.addRow([]);
-    ws.addRow(['Place', 'Reader', 'School'].concat(P.map((p) => p.label + ' (' + p.name + ')'), ['Total'])).font = { bold: true };
-    root.MC.ranking(s.readers, s.panel, s.scores, s.criteria).forEach((x) => ws.addRow([x.place, x.reader.student_name, x.reader.school].concat(P.map((p) => root.MC.sheetTotal(s, x.reader.id, p.judge_id).total), [x.total])));
+    const R = root.MC.roundsOf(s);
+    const judgeTotal = (rid, jid) => s.entries.filter((e) => e.reader_id === rid).reduce((a, e) => a + root.MC.sheetTotal(s, e.id, jid).total, 0);
+    const roundTotal = (rid, rd) => { const e = rd.entries.find((y) => y.reader_id === rid); return e ? root.MC.entryTotal(s, e.id) : ''; };
+    ws.addRow(['Place', 'Reader', 'School'].concat(R.length > 1 ? R.map((rd) => rd.label) : [], P.map((p) => p.label + ' (' + p.name + ')'), ['Total'])).font = { bold: true };
+    root.MC.ranking(s.readers, s.panel, s.scores, s.criteria).forEach((x) => ws.addRow([x.place, x.reader.student_name, x.reader.school].concat(R.length > 1 ? R.map((rd) => roundTotal(x.reader.id, rd)) : [], P.map((p) => judgeTotal(x.reader.id, p.judge_id)), [x.total])));
     ws.columns.forEach((c, i) => { c.width = i === 1 || i === 2 ? 30 : 16; });
     download(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Michelle Coy Reading Competition - Results summary.xlsx');
   }
   const MC = root.MC;
   if (MC) {
     MC.exportBlock = (enabled) => `<div class="export"><h3 style="margin-top:0">Export results</h3>
-      <p class="small">${enabled ? 'Download' : 'Available once the Head Judge posts the results. You get'} each judge's workbook laid out exactly like Judge1 Readers.xlsx, with one sheet per reader and every score, comment and total filled in.</p>
+      <p class="small">${enabled ? 'Download' : 'Available once the Head Judge posts the results. You get'} each judge's workbook laid out exactly like Judge1 Readers.xlsx, with one sheet per reader in each round and every score, comment and total filled in.</p>
       <div class="btnrow" data-export>${enabled ? '' : '<button class="btn" disabled>⬇ Download score sheets (Excel)</button>'}</div>
       ${enabled ? '' : '<p class="small" style="margin-top:.3rem">Unlocks after results are posted</p>'}</div>`;
     MC.wireExport = (container, s) => {

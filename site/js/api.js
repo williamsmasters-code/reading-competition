@@ -6,6 +6,26 @@
   const BUCKET = 'event-photos';
   const t5 = (t) => (t ? String(t).slice(0, 5) : null);
   const byPos = (a, b) => (a.position - b.position) || String(a.id).localeCompare(String(b.id));
+  // Readers read in several rounds. Each reader_rounds row is an "entry" (one reader in one
+  // round): it has its own judging status, its own place in that round's reading order and an
+  // optional Item override. s.entries = the entries with the reader's details and the labels the
+  // score sheet and the export show (round name, effective Item, district). Score sheets
+  // (scores / sheets) belong to an entry (entry_id) and also carry reader_id for the ranking.
+  function addEntries(s, raw) {
+    const rounds = s.rounds || [], items = s.items || [], districts = s.districts || [];
+    const label = (n) => { const r = rounds.find((x) => x.number === n); return (r && String(r.name || '').trim()) || 'Round ' + n; };
+    const readers = new Map(s.readers.map((r) => [r.id, r]));
+    s.readers.forEach((r) => { const d = districts.find((x) => x.id === r.district_id); r.district = d ? d.name : ''; });
+    s.entries = (raw || []).filter((e) => readers.has(e.reader_id)).map((e) => {
+      const r = readers.get(e.reader_id); const rd = rounds.find((x) => x.number === e.round_no) || {};
+      const it = items.find((x) => x.id === (e.item_id || rd.default_item_id));
+      return { id: e.id, reader_id: e.reader_id, round_no: e.round_no, item_id: e.item_id || null, position: e.position,
+        judging_status: e.judging_status, opened_at: e.opened_at || null, closed_at: e.closed_at || null, created_at: e.created_at || '',
+        student_name: r.student_name, school: r.school, reading_date: r.reading_date, district_id: r.district_id || null, district: r.district,
+        round: label(e.round_no), item: it ? it.title : '', own_item: !!e.item_id };
+    }).sort((a, b) => a.round_no - b.round_no || a.position - b.position || String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
+    return s;
+  }
 
   // =====================================================================
   // Supabase backend
@@ -72,24 +92,24 @@
         if (!me) return null;
         const isMgr = me.role === 'site_admin' || me.role === 'head_judge';
         const q = (t, sel, ord) => { let x = c.from(t).select(sel || '*'); if (ord) x = x.order(ord); return x; };
-        const [profiles, panel, readers, criteria, scores, sheets, event, fin, reqs, photos, items, rounds, districts] = await Promise.all([
+        const [profiles, panel, readers, criteria, scores, sheets, event, fin, reqs, photos, items, rounds, districts, entries] = await Promise.all([
           q('profiles', '*', 'full_name'), q('panel', '*', 'seat'), q('readers', '*', 'position'), q('criteria', '*', 'position'),
           q('scores'), q('sheets'), c.from('event_settings').select('*').eq('id', 1).maybeSingle(),
           c.from('finalization').select('*').eq('id', 1).maybeSingle(),
           isMgr ? q('revert_requests', '*', 'created_at') : Promise.resolve({ data: [] }),
           q('photos', '*', 'position'),
-          q('items', '*', 'position'), q('rounds', '*', 'number'), q('districts', '*', 'position')
+          q('items', '*', 'position'), q('rounds', '*', 'number'), q('districts', '*', 'position'), q('reader_rounds', '*', 'position')
         ]);
-        [profiles, panel, readers, criteria, scores, sheets, event, fin, reqs, photos, items, rounds, districts].forEach((r) => { if (r.error) throw new Error(friendly(r.error)); });
+        [profiles, panel, readers, criteria, scores, sheets, event, fin, reqs, photos, items, rounds, districts, entries].forEach((r) => { if (r.error) throw new Error(friendly(r.error)); });
         const ev = event.data || { event_date: '2026-11-19', start_time: null };
-        return {
+        return addEntries({
           me, profiles: profiles.data, panel: panel.data, readers: readers.data, criteria: criteria.data,
           scores: scores.data, sheets: sheets.data,
           event: { event_date: ev.event_date, start_time: t5(ev.start_time) },
           final: fin.data || { status: 'open' }, requests: reqs.data || [],
           items: items.data || [], rounds: rounds.data || [], districts: districts.data || [],
           photos: photos.data.map((p) => Object.assign({ url: c.storage.from(BUCKET).getPublicUrl(p.storage_path).data.publicUrl }, p))
-        };
+        }, entries.data);
       },
       async publicLanding() {
         const c = await sb();
@@ -97,11 +117,12 @@
         d.photos = (d.photos || []).map((p) => ({ caption: p.caption, url: c.storage.from(BUCKET).getPublicUrl(p.path).data.publicUrl }));
         return d;
       },
-      saveScores: (reader, items) => rpc('save_scores', { p_reader: reader, p_items: items }),
-      turnIn: (reader) => rpc('turn_in_sheet', { p_reader: reader }),
-      reopenSheet: (reader, judge) => rpc('reopen_sheet', { p_reader: reader, p_judge: judge }),
-      openReader: (reader, closeCurrent) => rpc('open_reader', { p_reader: reader, p_close_current: !!closeCurrent }),
-      closeReader: (reader) => rpc('close_reader', { p_reader: reader }),
+      // entry = one reader in one round (reader_rounds.id), see 10_multi_round.sql
+      saveScores: (entry, items) => rpc('save_entry_scores', { p_entry: entry, p_items: items }),
+      turnIn: (entry) => rpc('turn_in_entry', { p_entry: entry }),
+      reopenSheet: (entry, judge) => rpc('reopen_entry_sheet', { p_entry: entry, p_judge: judge }),
+      openEntry: (entry, closeCurrent) => rpc('open_entry', { p_entry: entry, p_close_current: !!closeCurrent }),
+      closeEntry: (entry) => rpc('close_entry', { p_entry: entry }),
       setStartTime: (t) => rpc('set_start_time', { p_time: t || null }),
       addToPanel: (judge) => rpc('add_to_panel', { p_judge: judge }),
       removeFromPanel: (judge) => rpc('remove_from_panel', { p_judge: judge }),
@@ -111,21 +132,25 @@
       decideRevert: (id, approve, note) => rpc('decide_revert', { p_request: id, p_approve: !!approve, p_note: note || '' }),
       async saveReader(r) {
         const c = await sb();
-        // Name / school / date are written directly (Site Admin). Round / District / Item go
-        // through set_reader_details (Head Judge or Site Admin); scores are never touched.
+        // Name / school / date are written directly (Site Admin). A new reader is put in every
+        // round by the database; r.rounds ([{round_no, item_id}]) then trims that list. District
+        // and rounds of an existing reader go through set_reader_rounds (Head Judge or Site Admin).
         const row = { student_name: r.student_name, school: r.school, reading_date: r.reading_date || null };
         if (r.id) {
           chk(await c.from('readers').update(row).eq('id', r.id).select('id'));
-          if ('round_no' in r) await api.setReaderDetails(r.id, r.round_no, r.district_id || null, r.item_id || null);
+          if (r.rounds) await api.setReaderRounds(r.id, r.district_id || null, r.rounds, false);
           return [{ id: r.id }];
         }
         const max = chk(await c.from('readers').select('position').order('position', { ascending: false }).limit(1));
-        Object.assign(row, { position: ((max[0] && max[0].position) || 0) + 1, round_no: r.round_no || 1, district_id: r.district_id || null, item_id: r.item_id || null });
-        return chk(await c.from('readers').insert(row).select('id'));
+        Object.assign(row, { position: ((max[0] && max[0].position) || 0) + 1, district_id: r.district_id || null });
+        const ins = chk(await c.from('readers').insert(row).select('id'));
+        if (r.rounds && ins[0]) await api.setReaderRounds(ins[0].id, r.district_id || null, r.rounds, false);
+        return ins;
       },
       setupChange: (action, args) => rpc('setup_change', { p_action: action, p_args: args || {} }),
-      setReaderDetails: (id, round, district, item) => rpc('set_reader_details', { p_reader: id, p_round: +round || 1, p_district: district || null, p_item: item || null }),
-      moveReader: (id, to) => rpc('move_reader', { p_reader: id, p_to: to }),
+      // rounds: [{round_no, item_id|null}] = the rounds this reader reads in (item_id null = round default)
+      setReaderRounds: (id, district, rounds, clear) => rpc('set_reader_rounds', { p_reader: id, p_district: district || null, p_rounds: rounds, p_clear: !!clear }),
+      moveEntry: (id, to) => rpc('move_entry', { p_entry: id, p_to: to }),
       async deleteReader(id) { const c = await sb(); chk(await c.from('readers').delete().eq('id', id)); },
       async swapPositions(table, a, b) { // a,b = {id, position}
         const c = await sb();
@@ -172,7 +197,7 @@
         MC.client().then((c) => {
           if (!c) return;
           ch = c.channel('mcrc-live');
-          ['readers', 'scores', 'sheets', 'panel', 'criteria', 'event_settings', 'finalization', 'revert_requests', 'photos', 'profiles', 'items', 'rounds', 'districts']
+          ['readers', 'reader_rounds', 'scores', 'sheets', 'panel', 'criteria', 'event_settings', 'finalization', 'revert_requests', 'photos', 'profiles', 'items', 'rounds', 'districts']
             .forEach((t) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, fire));
           ch.subscribe((s) => { if (onStatus) onStatus(s === 'SUBSCRIBED'); });
         });
@@ -190,7 +215,7 @@
   // Mirrors the database rules in supabase/03_rpcs.sql.
   // =====================================================================
   function demoApi() {
-    const KEY = 'mcrc_demo_state_v2', UKEY = 'mcrc_demo_uid';
+    const KEY = 'mcrc_demo_state_v3', UKEY = 'mcrc_demo_uid';
     const fail = (m) => { throw new Error(m); };
     const now = () => new Date().toISOString();
     const uid = () => 'x' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -211,52 +236,50 @@
       const panel = [{ judge_id: 'u-head', seat: 0 }, { judge_id: 'u-j1', seat: 1 }, { judge_id: 'u-j2', seat: 2 }, { judge_id: 'u-j3', seat: 3 }, { judge_id: 'u-j4', seat: 4 }];
       const schools = [["Example Reader A", "Mt Pleasant Gov't", 4.2], ["Example Reader B", "Dover Gov't", 3.8], ["Example Reader C", "Hillsborough Gov't", 4.7],
         ["Example Reader D", "Harvey Vale Gov't", 3.7], ["Example Reader E", "St Thomas Aquinas Catholic", 3.1], ["Example Reader F", "Our Lady of the Rosary Catholic", 4.55]];
-      const readers = schools.map((s, i) => ({ id: 'r' + (i + 1), position: i + 1, student_name: s[0], school: s[1], reading_date: '2026-11-19', round_no: 1, district_id: 'd1', item_id: null, judging_status: 'not_opened', _q: s[2] }));
+      const readers = schools.map((s, i) => ({ id: 'r' + (i + 1), position: i + 1, student_name: s[0], school: s[1], reading_date: '2026-11-19', district_id: 'd1', _q: s[2] }));
       const items = [{ id: 'i1', title: 'Just Harriet', position: 1 }, { id: 'i2', title: 'EXAMPLE: The Kite Festival', position: 2 }];
-      const rounds = [{ number: 1, name: '', default_item_id: 'i1' }];
+      const rounds = [{ number: 1, name: '', default_item_id: 'i1' }, { number: 2, name: '', default_item_id: 'i2' }];
+      // every reader reads in every round: entry id e<round>_<reader>, e.g. e2_3 = reader 3 in round 2
+      const entries = [];
+      rounds.forEach((rd) => readers.forEach((r, i) => entries.push({ id: 'e' + rd.number + '_' + (i + 1), reader_id: r.id, round_no: rd.number, item_id: null, position: i + 1, judging_status: 'not_opened', created_at: now() })));
+      const E = (round, ri) => entries.find((e) => e.round_no === round && e.reader_id === readers[ri].id);
       const districts = [{ id: 'd1', name: 'ONE', position: 1 }];
       const criteria = CRITERIA.map((t, i) => ({ id: 'c' + (i + 1), position: i + 1, text: t }));
       const scores = [], sheets = [];
-      const val = (r, j, c) => { const n = Math.sin((r + 1) * 12.9898 + (j + 1) * 78.233 + (c + 1) * 37.719) * 43758.5453; const f = n - Math.floor(n); return Math.max(1, Math.min(5, Math.round(readers[r]._q + (f - 0.5) * 1.6))); };
-      const fill = (ri, ji, upto, status) => {
-        const r = readers[ri], j = panel[ji].judge_id;
-        criteria.forEach((c, ci) => { if (ci < upto) scores.push({ reader_id: r.id, judge_id: j, criterion_id: c.id, score: val(ri, ji, ci), comment: COMMENTS[(ri + ji + ci) % COMMENTS.length], updated_at: now() }); });
-        sheets.push({ reader_id: r.id, judge_id: j, status, turned_in_at: status === 'turned_in' ? now() : null, updated_at: now() });
+      const val = (r, j, c, rn) => { const n = Math.sin((r + 1) * 12.9898 + (j + 1) * 78.233 + (c + 1) * 37.719 + rn * 4.1414) * 43758.5453; const f = n - Math.floor(n); return Math.max(1, Math.min(5, Math.round(readers[r]._q + (f - 0.5) * 1.6))); };
+      const fill = (round, ri, ji, upto, status) => {
+        const e = E(round, ri), j = panel[ji].judge_id;
+        criteria.forEach((c, ci) => { if (ci < upto) scores.push({ entry_id: e.id, reader_id: e.reader_id, judge_id: j, criterion_id: c.id, score: val(ri, ji, ci, round), comment: COMMENTS[(ri + ji + ci + round) % COMMENTS.length], updated_at: now() }); });
+        sheets.push({ entry_id: e.id, reader_id: e.reader_id, judge_id: j, status, turned_in_at: status === 'turned_in' ? now() : null, updated_at: now() });
       };
       let fin = { status: 'open', published_at: null, results: null };
       if (scenario === 'posted' || scenario === 'ready') {
-        readers.forEach((r, ri) => { r.judging_status = 'closed'; panel.forEach((p, ji) => fill(ri, ji, 10, 'turned_in')); });
-      } else { // mid-event
-        [0, 1].forEach((ri) => { readers[ri].judging_status = 'closed'; panel.forEach((p, ji) => fill(ri, ji, 10, 'turned_in')); });
-        readers[2].judging_status = 'open';
-        fill(2, 0, 10, 'draft'); fill(2, 1, 10, 'draft'); fill(2, 3, 10, 'draft'); fill(2, 2, 8, 'draft');
+        rounds.forEach((rd) => readers.forEach((r, ri) => { E(rd.number, ri).judging_status = 'closed'; panel.forEach((p, ji) => fill(rd.number, ri, ji, 10, 'turned_in')); }));
+      } else { // mid-event: Round 1, readers 1-2 done, reader 3 reading now
+        [0, 1].forEach((ri) => { E(1, ri).judging_status = 'closed'; panel.forEach((p, ji) => fill(1, ri, ji, 10, 'turned_in')); });
+        E(1, 2).judging_status = 'open';
+        fill(1, 2, 0, 10, 'draft'); fill(1, 2, 1, 10, 'draft'); fill(1, 2, 3, 10, 'draft'); fill(1, 2, 2, 8, 'draft');
       }
       readers.forEach((r) => { delete r._q; });
-      const st = { v: 2, scenario: scenario || 'mid', profiles, panel, readers, criteria, scores, sheets, items, rounds, districts,
+      const st = { v: 3, scenario: scenario || 'mid', profiles, panel, readers, entries, criteria, scores, sheets, items, rounds, districts,
         event: { event_date: '2026-11-19', start_time: '09:00' }, final: fin, requests: [], photos: [], audit: [] };
       relabel(st);
       if (scenario === 'posted') publish(st, 'u-head');
       return st;
     }
-    // Same as the reader_labels trigger in 08_setup.sql: derived Item / Round / District labels.
+    // Same as the district label trigger in 08_setup.sql.
     function relabel(s) {
-      s.readers.forEach((r) => {
-        const rd = s.rounds.find((x) => x.number === r.round_no) || {};
-        const it = s.items.find((x) => x.id === (r.item_id || rd.default_item_id));
-        const d = s.districts.find((x) => x.id === r.district_id);
-        r.round = String(rd.name || '').trim() || 'Round ' + r.round_no;
-        r.item = it ? it.title : ''; r.district = d ? d.name : '';
-      });
+      s.readers.forEach((r) => { const d = s.districts.find((x) => x.id === r.district_id); r.district = d ? d.name : ''; });
     }
     function publish(st, by) {
-      const rk = MC.ranking(st.readers, st.panel, st.scores, st.criteria);
+      const rk = MC.ranking(st.readers.filter((r) => st.entries.some((e) => e.reader_id === r.id)), st.panel, st.scores, st.criteria);
       st.final = { status: 'published', published_at: now(), published_by: by, results: rk.map((x) => ({ place: x.place, name: x.reader.student_name, school: x.reader.school, total: x.total })) };
     }
     const params = new URLSearchParams(location.search);
     let st;
     function load() {
       try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) { st = null; }
-      if (!st || st.v !== 2) { st = seed('mid'); save(true); return; }
+      if (!st || st.v !== 3) { st = seed('mid'); save(true); return; }
       if (st.profiles.some((p) => p.username === undefined)) { // demo saved before usernames existed
         st.profiles.forEach((p) => { if (p.username === undefined) p.username = DEMO_USERNAMES[p.id] || null; if (p.id === 'u-j5' && p.username) p.email = p.username + '@mcrc.local'; });
         save(true);
@@ -274,6 +297,10 @@
     const onPanel = (id) => { const p = st.profiles.find((x) => x.id === id); return !!(p && p.active && st.panel.some((x) => x.judge_id === id)); };
     const published = () => st.final.status === 'published';
     const reader = (id) => st.readers.find((r) => r.id === id) || fail('That reader no longer exists.');
+    const entry = (id) => st.entries.find((e) => e.id === id) || fail('That reader is no longer in this round.');
+    const rlabel = (n) => { const r = st.rounds.find((x) => x.number === n); return (r && String(r.name || '').trim()) || 'Round ' + n; };
+    const entryLabel = (e) => ((st.readers.find((r) => r.id === e.reader_id) || {}).student_name || '') + ' (' + rlabel(e.round_no) + ')';
+    const nextPos = (round) => Math.max(0, ...st.entries.filter((e) => e.round_no === round).map((e) => e.position)) + 1;
     const log = (action, detail) => st.audit.push({ actor: meId(), action, detail, at: now() });
     const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -303,63 +330,63 @@
         const m = me(); if (!m) return null;
         const mgr = m.role === 'site_admin' || m.role === 'head_judge';
         const mine = (x) => mgr || x.judge_id === m.id;
-        return clone({
+        return addEntries(clone({
           me: m,
           profiles: m.role === 'site_admin' ? st.profiles : m.role === 'head_judge' ? st.profiles.filter((p) => p.id === m.id || p.role === 'judge' || p.role === 'head_judge') : [m],
           panel: st.panel.slice().sort((a, b) => a.seat - b.seat), readers: st.readers.slice().sort(byPos), criteria: st.criteria.slice().sort(byPos),
           scores: st.scores.filter(mine), sheets: st.sheets.filter(mine), event: st.event, final: st.final,
           requests: mgr ? st.requests : [], photos: st.photos,
           items: st.items.slice().sort(byPos), rounds: st.rounds.slice().sort((a, b) => a.number - b.number), districts: st.districts.slice().sort(byPos)
-        });
+        }), clone(st.entries));
       },
       async publicLanding() {
         return clone({ event_date: st.event.event_date, start_time: st.event.start_time, published: published(), published_at: published() ? st.final.published_at : null,
           results: published() ? st.final.results : [], photos: st.photos.map((p) => ({ url: p.url, caption: p.caption })) });
       },
-      async saveScores(rid, items) {
+      async saveScores(eid, items) {
         const m = me(); if (!m || !onPanel(m.id)) fail('Only judges on the panel can score.');
         if (published()) fail('Results have been posted, so scores are locked.');
-        const r = reader(rid); if (r.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
-        const sh = st.sheets.find((s) => s.reader_id === rid && s.judge_id === m.id);
+        const e = entry(eid); if (e.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
+        const sh = st.sheets.find((s) => s.entry_id === eid && s.judge_id === m.id);
         if (sh && sh.status === 'turned_in') fail('You have already turned in this sheet. Ask the Head Judge to reopen it.');
         items.forEach((it) => {
           if (!st.criteria.some((c) => c.id === it.criterion_id)) return;
           const sc = it.score == null || it.score === '' ? null : +it.score; if (sc != null && (sc < 1 || sc > 5)) fail('Scores must be 1 to 5.');
-          let row = st.scores.find((s) => s.reader_id === rid && s.judge_id === m.id && s.criterion_id === it.criterion_id);
-          if (!row) { row = { reader_id: rid, judge_id: m.id, criterion_id: it.criterion_id }; st.scores.push(row); }
+          let row = st.scores.find((s) => s.entry_id === eid && s.judge_id === m.id && s.criterion_id === it.criterion_id);
+          if (!row) { row = { entry_id: eid, reader_id: e.reader_id, judge_id: m.id, criterion_id: it.criterion_id }; st.scores.push(row); }
           row.score = sc; row.comment = String(it.comment || '').slice(0, 1000); row.updated_at = now();
         });
-        if (!sh) st.sheets.push({ reader_id: rid, judge_id: m.id, status: 'draft', updated_at: now() }); else sh.updated_at = now();
+        if (!sh) st.sheets.push({ entry_id: eid, reader_id: e.reader_id, judge_id: m.id, status: 'draft', updated_at: now() }); else sh.updated_at = now();
         save(); return { saved: items.length };
       },
-      async turnIn(rid) {
+      async turnIn(eid) {
         const m = me(); if (!m || !onPanel(m.id)) fail('Only judges on the panel can score.');
         if (published()) fail('Results have been posted, so scores are locked.');
-        const r = reader(rid); if (r.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
-        const missing = st.criteria.filter((c) => !st.scores.some((s) => s.reader_id === rid && s.judge_id === m.id && s.criterion_id === c.id && s.score != null)).length;
+        const e = entry(eid); if (e.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
+        const missing = st.criteria.filter((c) => !st.scores.some((s) => s.entry_id === eid && s.judge_id === m.id && s.criterion_id === c.id && s.score != null)).length;
         if (missing) fail('Please score every criterion before you finalize (' + missing + ' still unscored).');
-        let sh = st.sheets.find((s) => s.reader_id === rid && s.judge_id === m.id);
-        if (!sh) { sh = { reader_id: rid, judge_id: m.id }; st.sheets.push(sh); }
-        sh.status = 'turned_in'; sh.turned_in_at = now(); log('turn_in_sheet', { reader: rid }); save();
+        let sh = st.sheets.find((s) => s.entry_id === eid && s.judge_id === m.id);
+        if (!sh) { sh = { entry_id: eid, reader_id: e.reader_id, judge_id: m.id }; st.sheets.push(sh); }
+        sh.status = 'turned_in'; sh.turned_in_at = now(); log('turn_in_sheet', { entry: eid }); save();
       },
-      async reopenSheet(rid, jid) {
+      async reopenSheet(eid, jid) {
         if (!(isHead() || isAdmin())) fail('Only the Head Judge can reopen a score sheet.');
         if (published()) fail('Results are posted. Ask the Site Admin to revert the finalization first.');
-        const sh = st.sheets.find((s) => s.reader_id === rid && s.judge_id === jid && s.status === 'turned_in');
+        const sh = st.sheets.find((s) => s.entry_id === eid && s.judge_id === jid && s.status === 'turned_in');
         if (!sh) fail('That sheet is not turned in, so there is nothing to reopen.');
-        sh.status = 'draft'; sh.reopened_at = now(); log('reopen_sheet', { reader: rid, judge: jid }); save();
+        sh.status = 'draft'; sh.reopened_at = now(); log('reopen_sheet', { entry: eid, judge: jid }); save();
       },
-      async openReader(rid, closeCurrent) {
+      async openEntry(eid, closeCurrent) {
         if (!isHead()) fail('Only the Head Judge can open judging.');
         if (published()) fail('Results are posted, so judging is closed.');
-        const r = reader(rid); const cur = st.readers.find((x) => x.judging_status === 'open' && x.id !== rid);
-        if (cur) { if (!closeCurrent) fail('Judging is still open for ' + cur.student_name + '. Close it first.'); cur.judging_status = 'closed'; cur.closed_at = now(); }
-        r.judging_status = 'open'; r.opened_at = now(); log('open_reader', { reader: rid }); save();
+        const e = entry(eid); const cur = st.entries.find((x) => x.judging_status === 'open' && x.id !== eid);
+        if (cur) { if (!closeCurrent) fail('Judging is still open for ' + entryLabel(cur) + '. Close it first.'); cur.judging_status = 'closed'; cur.closed_at = now(); }
+        e.judging_status = 'open'; e.opened_at = now(); log('open_reader', { entry: eid }); save();
       },
-      async closeReader(rid) {
+      async closeEntry(eid) {
         if (!isHead()) fail('Only the Head Judge can close judging.');
-        const r = reader(rid); if (r.judging_status !== 'open') fail('That reader is not open.');
-        r.judging_status = 'closed'; r.closed_at = now(); save();
+        const e = entry(eid); if (e.judging_status !== 'open') fail('That reader is not open.');
+        e.judging_status = 'closed'; e.closed_at = now(); save();
       },
       async setStartTime(t) { if (!(isHead() || isAdmin())) fail('Only the Head Judge or Site Admin can set the start time.'); st.event.start_time = t || null; save(); },
       async addToPanel(jid) {
@@ -380,19 +407,21 @@
         if (!String(name || '').trim()) fail('Type the new reader\'s name.');
         const n = st.scores.filter((s) => s.reader_id === rid).length;
         if (n && !clear) fail('This reader already has ' + n + ' scores. Confirm to clear them.');
+        const r = reader(rid);
         st.scores = st.scores.filter((s) => s.reader_id !== rid); st.sheets = st.sheets.filter((s) => s.reader_id !== rid);
-        const r = reader(rid); r.student_name = name.trim(); if (school) r.school = school; r.judging_status = 'not_opened'; save();
+        r.student_name = name.trim(); if (school) r.school = school;
+        st.entries.forEach((e) => { if (e.reader_id === rid) { e.judging_status = 'not_opened'; e.opened_at = null; e.closed_at = null; } }); save();
       },
       async finalize() {
         if (!isHead()) fail('Only the Head Judge can finalize and publish results.');
         if (published()) fail('Results are already posted.');
-        if (!st.readers.length) fail('There are no readers.');
-        const notClosed = st.readers.filter((r) => r.judging_status !== 'closed').length;
-        if (notClosed) fail('Close judging for every reader first (' + notClosed + ' not closed).');
+        if (!st.entries.length) fail('There are no readers.');
+        const notClosed = st.entries.filter((e) => e.judging_status !== 'closed').length;
+        if (notClosed) fail('Close judging for every reader in every round first (' + notClosed + ' not closed).');
         let missing = 0;
-        st.readers.forEach((r) => st.panel.forEach((p) => {
-          const sh = st.sheets.find((s) => s.reader_id === r.id && s.judge_id === p.judge_id && s.status === 'turned_in');
-          const full = st.criteria.every((c) => st.scores.some((s) => s.reader_id === r.id && s.judge_id === p.judge_id && s.criterion_id === c.id && s.score != null));
+        st.entries.forEach((e) => st.panel.forEach((p) => {
+          const sh = st.sheets.find((s) => s.entry_id === e.id && s.judge_id === p.judge_id && s.status === 'turned_in');
+          const full = st.criteria.every((c) => st.scores.some((s) => s.entry_id === e.id && s.judge_id === p.judge_id && s.criterion_id === c.id && s.score != null));
           if (!sh || !full) missing++;
         }));
         if (missing) fail('Some score sheets are not turned in or not complete (' + missing + ' missing).');
@@ -415,8 +444,11 @@
         if (!isAdmin()) fail('Only the Site Admin can change readers.');
         if (!String(r.student_name || '').trim()) fail('Type the student\'s name.');
         const row = { student_name: r.student_name.trim(), school: r.school || '', reading_date: r.reading_date || null };
-        if (r.id) { Object.assign(reader(r.id), row); if ('round_no' in r) await api.setReaderDetails(r.id, r.round_no, r.district_id, r.item_id); }
-        else st.readers.push(Object.assign({ id: uid(), position: Math.max(0, ...st.readers.map((x) => x.position)) + 1, judging_status: 'not_opened', round_no: +r.round_no || 1, district_id: r.district_id || null, item_id: r.item_id || null }, row));
+        if (r.id) { Object.assign(reader(r.id), row); if (r.rounds) await api.setReaderRounds(r.id, r.district_id || null, r.rounds, false); save(); return; }
+        const id = uid();
+        st.readers.push(Object.assign({ id, position: Math.max(0, ...st.readers.map((x) => x.position)) + 1, district_id: r.district_id || null }, row));
+        st.rounds.forEach((rd) => st.entries.push({ id: uid(), reader_id: id, round_no: rd.number, item_id: null, position: nextPos(rd.number), judging_status: 'not_opened', created_at: now() }));
+        if (r.rounds) await api.setReaderRounds(id, r.district_id || null, r.rounds, false);
         save();
       },
       // ---- Competition setup (Head Judge or Site Admin); mirrors setup_change() in 08_setup.sql ----
@@ -434,18 +466,28 @@
           else (st.items.find((x) => x.id === a.id) || fail('That item no longer exists.')).title = v;
         } else if (action === 'remove_item') {
           const it = st.items.find((x) => x.id === a.id) || fail('That item no longer exists.');
-          const n = st.readers.filter((r) => r.item_id === it.id).length;
+          const n = new Set(st.entries.filter((e) => e.item_id === it.id).map((e) => e.reader_id)).size;
           if (n) fail('"' + it.title + '" is set for ' + n + ' reader(s). Change them to another item first.');
           const rd = st.rounds.find((r) => r.default_item_id === it.id);
           if (rd) fail('"' + it.title + '" is the default item for ' + rl(rd.number) + '. Pick another default first.');
           st.items = st.items.filter((x) => x !== it);
         } else if (action === 'set_round_count') {
           const n = +a.count; if (!(n >= 1 && n <= 20)) fail('Pick between 1 and 20 rounds.');
-          const mx = Math.max(1, ...st.readers.map((r) => r.round_no));
-          if (n < mx) fail(rl(mx) + ' still has readers. Move them to an earlier round first.');
-          const last = st.rounds.slice().sort((x, y) => y.number - x.number)[0];
-          for (let i = 1; i <= n; i++) if (!st.rounds.some((r) => r.number === i)) st.rounds.push({ number: i, name: '', default_item_id: last ? last.default_item_id : null });
-          st.rounds = st.rounds.filter((r) => r.number <= n);
+          const mx = Math.max(0, ...st.rounds.map((r) => r.number));
+          if (n < mx) {
+            const gone = st.entries.filter((e) => e.round_no > n);
+            const scored = gone.filter((e) => st.scores.some((s) => s.entry_id === e.id) || st.sheets.some((s) => s.entry_id === e.id)).map((e) => e.round_no);
+            if (scored.length) fail(rl(Math.min(...scored)) + " already has scores, so it can't be removed.");
+            const open = gone.find((e) => e.judging_status === 'open'); if (open) fail('Judging is open in ' + rl(open.round_no) + '. Close it first.');
+            st.entries = st.entries.filter((e) => e.round_no <= n); st.rounds = st.rounds.filter((r) => r.number <= n);
+          } else if (n > mx) {
+            const last = st.rounds.slice().sort((x, y) => y.number - x.number)[0];
+            const rs = st.readers.slice().sort(byPos);
+            for (let i = mx + 1; i <= n; i++) {
+              st.rounds.push({ number: i, name: '', default_item_id: last ? last.default_item_id : null });
+              rs.forEach((r, k) => st.entries.push({ id: uid(), reader_id: r.id, round_no: i, item_id: null, position: k + 1, judging_status: 'not_opened', created_at: now() }));
+            }
+          }
         } else if (action === 'set_round') {
           const r = st.rounds.find((x) => x.number === +a.number) || fail('That round does not exist.');
           if ('name' in a) { const v = String(a.name || '').trim(); if (v.length > 40) fail('Keep the round name to 40 characters.'); r.name = v; }
@@ -463,26 +505,47 @@
         } else fail('Unknown setup change.');
         log('setup_' + action, a); save(); return { ok: true, id };
       },
-      async setReaderDetails(rid, round, district, item) {
+      // Mirrors set_reader_rounds() in 10_multi_round.sql.
+      async setReaderRounds(rid, district, rounds, clear) {
         if (!(isAdmin() || isHead())) fail('Only the Head Judge or the Site Admin can change the competition setup.');
         const r = reader(rid);
-        if (!st.rounds.some((x) => x.number === +round)) fail('Pick a round.');
         if (district && !st.districts.some((x) => x.id === district)) fail('That district no longer exists.');
-        if (item && !st.items.some((x) => x.id === item)) fail('That item no longer exists.');
-        r.round_no = +round; r.district_id = district || null; r.item_id = item || null;
-        log('set_reader_details', { reader: rid }); save();
+        (rounds || []).forEach((x) => {
+          if (!st.rounds.some((rd) => rd.number === +x.round_no)) fail('That round does not exist.');
+          if (x.item_id && !st.items.some((i) => i.id === x.item_id)) fail('That item no longer exists.');
+        });
+        const keep = (rounds || []).map((x) => +x.round_no);
+        if (!keep.length) fail('Tick at least one round for ' + r.student_name + '.');
+        const gone = st.entries.filter((e) => e.reader_id === rid && !keep.includes(e.round_no));
+        const open = gone.filter((e) => e.judging_status === 'open');
+        if (open.length) fail('Judging is open for ' + r.student_name + ' in ' + open.map((e) => rlabel(e.round_no)).join(', ') + '. Close it first.');
+        const ids = new Set(gone.map((e) => e.id));
+        let n = st.scores.filter((s) => ids.has(s.entry_id)).length; if (!n) n = st.sheets.filter((s) => ids.has(s.entry_id)).length;
+        const lbl = Array.from(new Set(gone.filter((e) => st.scores.some((s) => s.entry_id === e.id) || st.sheets.some((s) => s.entry_id === e.id)).map((e) => e.round_no))).sort().map(rlabel).join(', ');
+        if (n && published()) fail('Results are posted. Revert the finalization before taking ' + r.student_name + ' out of ' + lbl + '.');
+        if (n && !clear) fail(r.student_name + ' already has ' + n + ' saved score(s) in ' + lbl + '. Confirm to clear them.');
+        st.entries = st.entries.filter((e) => !ids.has(e.id)); st.scores = st.scores.filter((s) => !ids.has(s.entry_id)); st.sheets = st.sheets.filter((s) => !ids.has(s.entry_id));
+        let added = 0;
+        rounds.forEach((x) => {
+          const e = st.entries.find((y) => y.reader_id === rid && y.round_no === +x.round_no);
+          if (e) e.item_id = x.item_id || null;
+          else { st.entries.push({ id: uid(), reader_id: rid, round_no: +x.round_no, item_id: x.item_id || null, position: nextPos(+x.round_no), judging_status: 'not_opened', created_at: now() }); added++; }
+        });
+        r.district_id = district || null;
+        log('set_reader_rounds', { reader: rid, rounds }); save(); return { added, removed: ids.size };
       },
-      async moveReader(rid, to) {
+      async moveEntry(eid, to) {
         if (!(isAdmin() || isHead())) fail('Only the Head Judge or the Site Admin can change the competition setup.');
-        const r = reader(rid);
-        const rest = st.readers.slice().sort(byPos).filter((x) => x !== r);
+        const e = entry(eid);
+        const rest = st.entries.filter((x) => x.round_no === e.round_no && x !== e).sort(byPos);
         to = Math.max(1, Math.min(+to || 1, rest.length + 1));
-        rest.splice(to - 1, 0, r); rest.forEach((x, i) => { x.position = i + 1; });
-        log('move_reader', { reader: rid, to }); save();
+        rest.splice(to - 1, 0, e); rest.forEach((x, i) => { x.position = i + 1; });
+        log('move_entry', { entry: eid, to }); save();
       },
       async deleteReader(id) {
         if (!isAdmin()) fail('Only the Site Admin can remove readers.');
-        st.readers = st.readers.filter((r) => r.id !== id); st.scores = st.scores.filter((s) => s.reader_id !== id); st.sheets = st.sheets.filter((s) => s.reader_id !== id); save();
+        st.readers = st.readers.filter((r) => r.id !== id); st.entries = st.entries.filter((e) => e.reader_id !== id);
+        st.scores = st.scores.filter((s) => s.reader_id !== id); st.sheets = st.sheets.filter((s) => s.reader_id !== id); save();
       },
       async swapPositions(table, a, b) {
         if (!isAdmin()) fail('Only the Site Admin can reorder.');

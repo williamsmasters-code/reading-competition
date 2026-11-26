@@ -24,3 +24,9 @@ await run(6, 'export_12_criteria.xlsx', CRIT.concat(['Fake extra criterion 11?',
 await run(6, 'export_8_criteria.xlsx', CRIT.slice(0, 8));
 // Setup tab: reader 3 has its own item; readers 4-6 are in round 2 named 'Final', district TWO.
 await run(6, 'export_setup_mix.xlsx', CRIT, (i) => (i === 2 ? { item: 'Fake Other Item' } : i >= 3 ? { item: 'Fake Final Item', round: 'Final', district: 'TWO' } : {}));
+// Multi-round: 3 readers in Round 1 then the same 3 in Round 2 -> tabs R1 Student 1..3, R2 Student 1..3;
+// the Round 2 sheets get "Round 2" typed into J3 (sheet 1 says Round 1).
+const mr = (i) => ({ round: i < 3 ? 'Round 1' : 'Round 2', item: i < 3 ? 'Narrative' : 'News Item', sheetName: 'R' + (i < 3 ? 1 : 2) + ' Student ' + ((i % 3) + 1) });
+await run(6, 'export_multi_round.xlsx', CRIT, mr);
+// Nobody in Round 1: the first tab is renamed "R2 Student 1" and the other tabs' formulas follow it.
+await run(3, 'export_round2_only.xlsx', CRIT, (i) => ({ round: 'Round 2', item: 'News Item', sheetName: 'R2 Student ' + (i + 1) }));

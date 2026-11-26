@@ -11,7 +11,8 @@
   // ---------- overview ----------
   function renderOverview(s) {
     const P = s.panel;
-    const full = s.readers.filter((r) => P.length && P.every((p) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in'; })).length;
+    // fully scored = every panel judge turned in a sheet for the reader in every round they read in
+    const full = s.readers.filter((r) => { const es = s.entries.filter((e) => e.reader_id === r.id); return P.length && es.length && es.every((e) => P.every((p) => { const sh = MC.sheetOf(s, e.id, p.judge_id); return sh && sh.status === 'turned_in'; })); }).length;
     $('#stats').innerHTML = `<div class="stat"><b>${s.profiles.filter((p) => p.role && p.active).length}</b><span>Accounts set up</span></div>
       <div class="stat"><b>${s.readers.length}</b><span>Readers</span></div>
       <div class="stat"><b>${full} / ${s.readers.length}</b><span>Readers fully scored</span></div>
@@ -111,37 +112,37 @@
   // ---------- readers ----------
   function renderReaders(s) {
     $('#readers-note').innerHTML = `${s.readers.length} reader${s.readers.length === 1 ? '' : 's'}. The first readers were loaded from <strong>Judge1 Readers.xlsx</strong>. Use the form below to add one, or the buttons to edit, substitute or remove.`;
-    $('#readers-table').innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>#</th><th>Reader</th><th>School</th><th>Item · Round · District</th><th>Judging</th><th></th></tr></thead><tbody>${s.readers.map((r, i) => `<tr>
-      <td><span class="movebtns">${MC.orderControls(s, r, i).split('<button type="button" class="mini" data-rdetails')[0]}</span> ${i + 1}</td>
-      <td><strong>${esc(r.student_name)}</strong></td><td>${esc(r.school)}</td><td class="small">${MC.readerDetailsLine(s, r)}<br>${esc(fmtDate(r.reading_date))}</td><td>${MC.statusChip(r.judging_status)}</td>
+    $('#readers-table').innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>#</th><th>Reader</th><th>School</th><th>Rounds &amp; items · District</th><th>Judging</th><th></th></tr></thead><tbody>${s.readers.map((r, i) => `<tr>
+      <td>${i + 1}</td>
+      <td><strong>${esc(r.student_name)}</strong></td><td>${esc(r.school)}</td><td class="small">${MC.readerDetailsLine(s, r)}<br>${esc(fmtDate(r.reading_date))}</td><td class="small">${s.entries.filter((e) => e.reader_id === r.id).map((e) => esc(e.round) + ' ' + MC.statusChip(e.judging_status)).join('<br>') || 'In no round'}</td>
       <td><button class="mini" data-redit="${esc(r.id)}">Edit</button><button class="mini" data-rdetails="${esc(r.id)}">Edit details</button><button class="mini" data-rsub="${esc(r.id)}">Substitute</button><button class="mini danger" data-rdel="${esc(r.id)}">Remove</button></td></tr>`).join('') || '<tr><td colspan="6">No readers yet.</td></tr>'}</tbody></table></div>`;
     const schools = Array.from(new Set(s.readers.map((r) => r.school).filter(Boolean).concat(["St Thomas Aquinas Catholic", "Dover Gov't", "Mt Pleasant Gov't", "Hillsborough Gov't", "Our Lady of the Rosary Catholic", "Harvey Vale Gov't"])));
     $('#schools').innerHTML = schools.map((x) => `<option value="${esc(x)}">`).join('');
     fillReaderSelects(s);
   }
-  // Round / District pick-lists from the Setup tab. The Item comes from the round's default
-  // (a single reader's own item is set with Edit details).
+  // New readers: tick the rounds they read in (all ticked by default; Item = each round's default).
+  // An existing reader's rounds and items are changed with Edit details.
   function fillReaderSelects(s) {
-    const f = $('#rform'); const r = f.round_no.value, d = f.district_id.value;
-    f.round_no.innerHTML = s.rounds.map((x) => `<option value="${x.number}">${esc(MC.roundLabel(s, x.number))}</option>`).join('');
+    const f = $('#rform'); const d = f.district_id.value;
+    const was = {}; f.querySelectorAll('[name^="rr_"]').forEach((x) => { was[x.name] = x.checked; });
+    $('#rform-rounds').innerHTML = s.rounds.map((x) => { const def = s.items.find((i) => i.id === x.default_item_id);
+      return `<label class="chk"><input type="checkbox" name="rr_${x.number}" ${was['rr_' + x.number] === false ? '' : 'checked'}> ${esc(MC.roundLabel(s, x.number))} <span class="small">(${esc(def ? def.title : 'no item')})</span></label>`; }).join('');
     f.district_id.innerHTML = '<option value="">No district</option>' + s.districts.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
-    if (r && s.rounds.some((x) => String(x.number) === r)) f.round_no.value = r;
     if (d && s.districts.some((x) => x.id === d)) f.district_id.value = d;
     showFormItem();
   }
   function showFormItem() {
     const s = S(); if (!s) return; const f = $('#rform');
-    const rd = s.rounds.find((x) => String(x.number) === f.round_no.value) || {};
-    const own = f.item_id.value && s.items.find((x) => x.id === f.item_id.value);
-    const def = s.items.find((x) => x.id === rd.default_item_id);
-    $('#rform-item').innerHTML = own ? `Item: <strong>${esc(own.title)}</strong> (this reader's own item; change it with Edit details).`
-      : `Item: <strong>${esc(def ? def.title : 'none')}</strong> (the round's default; pick items and defaults on the Setup tab).`;
+    const editing = !!f.id.value;
+    $('#rform-roundsbox').hidden = editing;
+    $('#rform-item').innerHTML = editing ? 'To change the rounds this reader is in, or their Item in a round, use <strong>Edit details</strong>.'
+      : 'Each round uses its default Item (set on the Setup tab). Give one reader a different Item in a round with <strong>Edit details</strong> after saving.';
   }
   function resetReaderForm() {
     const f = $('#rform'); f.reset(); f.id.value = ''; $('#rform-title').textContent = 'Add a reader'; $('#rform-save').textContent = 'Save reader';
     const s = S(); const last = s && s.readers[s.readers.length - 1];
-    f.item_id.value = ''; f.reading_date.value = String((last && last.reading_date) || (s ? s.event.event_date : '')).slice(0, 10);
-    if (s) { fillReaderSelects(s); f.round_no.value = last ? String(last.round_no) : '1'; f.district_id.value = (last && last.district_id) || ''; showFormItem(); }
+    f.reading_date.value = String((last && last.reading_date) || (s ? s.event.event_date : '')).slice(0, 10);
+    if (s) { fillReaderSelects(s); f.querySelectorAll('[name^="rr_"]').forEach((x) => { x.checked = true; }); f.district_id.value = (last && last.district_id) || ''; showFormItem(); }
   }
   // ---------- criteria ----------
   function renderCriteria(s) {
@@ -154,7 +155,8 @@
   // ---------- live + final ----------
   function renderLive(s) {
     const P = MC.panelRows(s);
-    $('#live-table').innerHTML = MC.scoresTable(s) + `<p class="small" style="margin-top:.6rem">Turned in for every reader: ${P.map((p) => { const n = s.readers.filter((r) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in'; }).length; return `<span class="chip ${n === s.readers.length && n ? 'f' : 'd'}">${esc(p.label)} ${n}/${s.readers.length}</span>`; }).join(' ')}</p>`;
+    const E = s.entries;
+    $('#live-table').innerHTML = MC.scoresTable(s) + `<p class="small" style="margin-top:.6rem">Turned in for every reader in every round: ${P.map((p) => { const n = E.filter((r) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in'; }).length; return `<span class="chip ${n === E.length && n ? 'f' : 'd'}">${esc(p.label)} ${n}/${E.length}</span>`; }).join(' ')}</p>`;
   }
   function renderFinal(s) {
     const pub = s.final.status === 'published';
@@ -188,7 +190,6 @@
     renderOverview(s); renderUsers(s); renderPanel(s); renderReaders(s); renderCriteria(s); renderLive(s); renderFinal(s); renderPhotos(s);
     MC.renderSetup(s, $('#setup'), true);
     if (!first) return;
-    $('#rform-round').onchange = showFormItem;
     MC.tabs($('.tabs'));
     resetReaderForm();
     $('#ev-form').onsubmit = (e) => { e.preventDefault(); const t = $('#ev-time').value; run(e.submitter, () => api.setStartTime(t || null), t ? 'Start time saved.' : 'Start time cleared.'); };
@@ -198,14 +199,16 @@
     $('#rform').onsubmit = async (e) => {
       e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f).entries());
       if (!v.student_name.trim()) { MC.toast('Type the student\'s name.', true); f.student_name.focus(); return; }
-      v.round_no = +v.round_no || 1;
+      const s = S();
       if (v.id) {
-        const s = S(); const r = s.readers.find((x) => x.id === v.id);
-        if (r && v.round_no === r.round_no && (v.district_id || null) === (r.district_id || null)) { delete v.round_no; delete v.district_id; delete v.item_id; }
-        else if (r && v.round_no !== r.round_no && s.sheets.some((x) => x.reader_id === r.id && x.status === 'turned_in')) {
-          if (!(await MC.confirmBox('Change ' + r.student_name + "'s round?", '<p class="warn">Score sheets for ' + esc(r.student_name) + ' are already turned in. Changing the round changes what those sheets and the export show.</p><p>The scores themselves are kept exactly as they are.</p>', 'Change anyway', true))) return;
-        }
+        // Rounds stay as they are (Edit details changes them); a district change re-sends the current rounds.
+        const r = s.readers.find((x) => x.id === v.id);
+        if (r && (v.district_id || null) !== (r.district_id || null)) v.rounds = s.entries.filter((e) => e.reader_id === r.id).map((e) => ({ round_no: e.round_no, item_id: e.item_id || null }));
+      } else {
+        v.rounds = s.rounds.filter((x) => f.elements.namedItem('rr_' + x.number) && f.elements.namedItem('rr_' + x.number).checked).map((x) => ({ round_no: x.number, item_id: null }));
+        if (!v.rounds.length) { MC.toast('Tick at least one round for this reader.', true); return; }
       }
+      Object.keys(v).forEach((k) => { if (k.startsWith('rr_')) delete v[k]; });
       await MC.withBusy(e.submitter, async () => { await api.saveReader(v); ok(v.id ? 'Reader updated.' : 'Reader added.'); resetReaderForm(); await MC.refresh(); });
     };
     $('#rform-cancel').onclick = resetReaderForm;
@@ -264,13 +267,13 @@
     }
     if (d.redit) {
       const r = s.readers.find((x) => x.id === d.redit); const f = $('#rform');
-      f.id.value = r.id; f.student_name.value = r.student_name; f.school.value = r.school; f.item_id.value = r.item_id || ''; f.reading_date.value = String(r.reading_date || '').slice(0, 10); f.round_no.value = String(r.round_no); f.district_id.value = r.district_id || ''; showFormItem();
+      f.id.value = r.id; f.student_name.value = r.student_name; f.school.value = r.school; f.reading_date.value = String(r.reading_date || '').slice(0, 10); f.district_id.value = r.district_id || ''; showFormItem();
       $('#rform-title').textContent = 'Edit ' + r.student_name; $('#rform-save').textContent = 'Save changes'; f.student_name.focus(); f.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     if (d.rsub) {
       const r = s.readers.find((x) => x.id === d.rsub); const n = s.scores.filter((x) => x.reader_id === r.id).length;
-      const v = await MC.dialog({ title: 'Substitute ' + r.student_name, ok: 'Substitute', html: `<p class="small">The new reader takes place ${s.readers.indexOf(r) + 1} in the running order.${n ? ` <strong>${r.student_name} already has ${n} saved scores; these will be cleared.</strong>` : ''}</p>`, danger: !!n,
+      const v = await MC.dialog({ title: 'Substitute ' + r.student_name, ok: 'Substitute', html: `<p class="small">The new reader takes ${esc(r.student_name)}'s place in the running order of every round they are in, with the same Item in each round.${n ? ` <strong>${r.student_name} already has ${n} saved scores; these will be cleared.</strong>` : ''}</p>`, danger: !!n,
         fields: [{ name: 'name', label: 'New student name', required: true, maxlength: 120 }, { name: 'school', label: 'School', value: r.school, maxlength: 120 }] });
       if (!v) return;
       await run(t, () => api.substituteReader(r.id, v.name, v.school, n > 0), 'Reader substituted.');

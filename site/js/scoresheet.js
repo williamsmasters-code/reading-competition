@@ -10,14 +10,15 @@
     const me = () => s.me.id;
     const pkey = () => 'mcrc_pending_' + me() + '_' + readerId;
     const sheet = () => MC.sheetOf(s, readerId, me());
-    const reader = () => s.readers.find((r) => r.id === readerId);
+    // readerId is the entry id (one reader in one round); the entry carries name, school, item and round.
+    const reader = () => (s.entries || []).find((r) => r.id === readerId);
     const locked = () => !reader() || reader().judging_status === 'not_opened' || (sheet() && sheet().status === 'turned_in') || s.final.status === 'published';
     const seatLabel = () => { const p = s.panel.find((x) => x.judge_id === me()); return p ? MC.panelLabel(p) : 'Not on the panel'; };
 
     function fromServer() { // merge server values for criteria the judge isn't editing right now
       s.criteria.forEach((c) => {
         if (dirty.has(c.id)) return;
-        const x = s.scores.find((y) => y.reader_id === readerId && y.judge_id === me() && y.criterion_id === c.id);
+        const x = s.scores.find((y) => y.entry_id === readerId && y.judge_id === me() && y.criterion_id === c.id);
         draft[c.id] = { score: x ? x.score : null, comment: x ? x.comment || '' : '' };
       });
     }
@@ -276,7 +277,7 @@ window.MC.flushAllPending = async function (s) {
     try {
       const p = JSON.parse(localStorage.getItem(k) || '{}');
       const items = Object.entries(p).map(([cid, v]) => ({ criterion_id: cid, score: v.score, comment: v.comment || '' }));
-      if (items.length && s.readers.some((r) => r.id === rid)) await window.MC.api.saveScores(rid, items);
+      if (items.length && (s.entries || []).some((r) => r.id === rid)) await window.MC.api.saveScores(rid, items);
       localStorage.removeItem(k);
     } catch (e) { if (/turned in|posted|locked|no longer/i.test(e.message)) localStorage.removeItem(k); }
   }

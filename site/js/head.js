@@ -6,40 +6,40 @@
   const { $, esc, api, fmtDate, fmtStamp, ordinal } = MC;
   let sheet = null, pick = null, lastOpen;
 
+  // Running order: one list per round (all of Round 1 goes before Round 2). Each row is an entry.
   function renderOrder(s) {
-    const open = s.readers.find((r) => r.judging_status === 'open');
     const pub = s.final.status === 'published';
-    $('#order-list').innerHTML = s.readers.length ? s.readers.map((r, i) => {
-      const isOpen = r.judging_status === 'open';
-      return `<article class="rrow${isOpen ? ' now' : ''}"><div class="rinfo"><span class="ord" aria-hidden="true">${i + 1}</span><div class="rwho"><strong>${esc(r.student_name)}</strong>${isOpen ? ' <span class="nowtag">Now reading</span>' : ''}<span class="small">${esc(r.school)}</span><span class="small">${MC.readerDetailsLine(s, r)}</span></div></div>
-        <div class="acts"><span class="setupacts">${MC.orderControls(s, r, i)}</span>${MC.statusChip(r.judging_status)}${pub ? '' : isOpen ? `<button type="button" class="btn alt" data-close="${esc(r.id)}">Close judging</button>` : `<button type="button" class="btn" data-open="${esc(r.id)}">Open judging</button>`}</div></article>`;
-    }).join('') : '<p class="placeholder">No readers yet. The Site Admin adds readers.</p>';
+    const R = MC.roundsOf(s);
+    $('#order-list').innerHTML = s.entries.length ? R.map((rd) => `<h3 class="round-h">${esc(rd.label)}</h3>` + (rd.entries.map((e, i) => {
+      const isOpen = e.judging_status === 'open';
+      return `<article class="rrow${isOpen ? ' now' : ''}"><div class="rinfo"><span class="ord" aria-hidden="true">${i + 1}</span><div class="rwho"><strong>${esc(e.student_name)}</strong>${isOpen ? ' <span class="nowtag">Now reading</span>' : ''}<span class="small">${esc(e.school)}</span><span class="small">${MC.entryDetailsLine(s, e)}</span></div></div>
+        <div class="acts"><span class="setupacts">${MC.orderControls(s, e, i)}</span>${MC.statusChip(e.judging_status)}${pub ? '' : isOpen ? `<button type="button" class="btn alt" data-close="${esc(e.id)}">Close judging</button>` : `<button type="button" class="btn" data-open="${esc(e.id)}">Open judging</button>`}</div></article>`;
+    }).join('') || '<p class="small">No readers in this round.</p>')).join('') : '<p class="placeholder">No readers yet. The Site Admin adds readers.</p>';
     if (pub) $('#order-list').insertAdjacentHTML('afterbegin', '<p class="posted">Results are posted, so judging is closed.</p>');
     $('#ev-date').textContent = fmtDate(s.event.event_date);
     if (document.activeElement !== $('#ev-time')) $('#ev-time').value = s.event.start_time || '';
-    void open;
   }
   function renderSheet(s, first) {
-    const opened = s.readers.filter((r) => r.judging_status !== 'not_opened');
-    const open = s.readers.find((r) => r.judging_status === 'open');
-    if (first || !pick || !s.readers.some((r) => r.id === pick)) pick = open ? open.id : (opened[0] && opened[0].id) || null;
+    const opened = s.entries.filter((r) => r.judging_status !== 'not_opened');
+    const open = s.entries.find((r) => r.judging_status === 'open');
+    if (first || !pick || !s.entries.some((r) => r.id === pick)) pick = open ? open.id : (opened[0] && opened[0].id) || null;
     else if (open && open.id !== lastOpen) pick = open.id; // follow the newly opened reader
     lastOpen = open ? open.id : null;
-    $('#hj-pick').innerHTML = s.readers.map((r) => {
+    $('#hj-pick').innerHTML = MC.roundsOf(s).map((rd) => rd.entries.length ? `<optgroup label="${esc(rd.label)}">` + rd.entries.map((r) => {
       const sh = MC.sheetOf(s, r.id, s.me.id);
       const tag = r.judging_status === 'not_opened' ? ' (not opened)' : sh && sh.status === 'turned_in' ? ' (turned in)' : r.judging_status === 'open' ? ' (open now)' : '';
-      return `<option value="${esc(r.id)}"${r.id === pick ? ' selected' : ''}>${esc(r.student_name)}${tag}</option>`;
-    }).join('');
+      return `<option value="${esc(r.id)}"${r.id === pick ? ' selected' : ''}>${esc(r.student_name)} · ${esc(r.round)}${tag}</option>`;
+    }).join('') + '</optgroup>' : '').join('');
     if (!sheet) sheet = MC.ScoreSheet($('#sheet'));
     sheet.show(s, pick);
   }
   function renderAll(s) {
     $('#all-table').innerHTML = MC.scoresTable(s);
     const P = MC.panelRows(s); const pub = s.final.status === 'published';
-    const blocks = s.readers.map((r) => {
+    const blocks = s.entries.map((r) => {
       const btns = P.filter((p) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in'; })
         .map((p) => `<button type="button" class="mini" data-reopen="${esc(r.id)}|${esc(p.judge_id)}" ${pub ? 'disabled' : ''}>Reopen for editing: ${esc(p.label)}</button>`).join('');
-      return btns ? `<div class="reopen-block"><h3>${esc(r.student_name)}</h3>${btns}</div>` : '';
+      return btns ? `<div class="reopen-block"><h3>${esc(r.student_name)} · ${esc(r.round)}</h3>${btns}</div>` : '';
     }).join('');
     $('#reopen').innerHTML = (pub ? '<p class="note">Results are posted. To change a score, send a revert request to the Site Admin (Finalize &amp; publish tab).</p>' : '') + (blocks || '<p class="small">No sheets have been turned in yet.</p>');
   }
@@ -49,11 +49,12 @@
   function checks(s) {
     const P = MC.panelRows(s);
     const list = [];
-    const closed = s.readers.filter((r) => r.judging_status === 'closed').length;
-    list.push([closed === s.readers.length && s.readers.length > 0, `All ${s.readers.length} readers' judging is closed` + (closed < s.readers.length ? ` (${s.readers.length - closed} still to close)` : '')]);
+    const E = s.entries; const nr = s.rounds.length;
+    const closed = E.filter((r) => r.judging_status === 'closed').length;
+    list.push([closed === E.length && E.length > 0, `Judging is closed for every reader in every round (${E.length} in all)` + (closed < E.length ? ` (${E.length - closed} still to close)` : '')]);
     P.forEach((p) => {
-      const n = s.readers.filter((r) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in' && MC.sheetTotal(s, r.id, p.judge_id).scored === s.criteria.length; }).length;
-      list.push([n === s.readers.length, `${p.label} (${p.name}) scores turned in for every reader` + (n < s.readers.length ? ` (${n} of ${s.readers.length})` : '')]);
+      const n = E.filter((r) => { const sh = MC.sheetOf(s, r.id, p.judge_id); return sh && sh.status === 'turned_in' && MC.sheetTotal(s, r.id, p.judge_id).scored === s.criteria.length; }).length;
+      list.push([n === E.length, `${p.label} (${p.name}) scores turned in for every reader${nr > 1 ? ' in every round' : ''}` + (n < E.length ? ` (${n} of ${E.length})` : '')]);
     });
     return list;
   }
@@ -90,7 +91,7 @@
     const ch = checks(s); const ready = ch.every((c) => c[0]);
     const rk = MC.ranking(s.readers, s.panel, s.scores, s.criteria).map((x) => ({ place: x.place, name: x.reader.student_name, school: x.reader.school, total: x.total }));
     box.innerHTML = `<h3>Ready to publish?</h3><ul class="checks">${ch.map((c) => `<li class="${c[0] ? 'ok' : 'no'}">${esc(c[1])}</li>`).join('')}</ul>
-      <h3>Ranking preview</h3><p class="small">Place is the sum of all judges' totals. Readers with the same Total share a place. This is what will appear on the public landing page.</p>${rankTable(rk)}
+      <h3>Ranking preview</h3><p class="small">Place is the sum of all judges' totals over all rounds. Readers with the same Total share a place. This is what will appear on the public landing page.</p>${rankTable(rk)}
       <p class="warn">Finalize and publish posts this ranking on the public landing page. Judges will no longer be able to edit scores. You will be asked to confirm.</p>
       <button type="button" class="btn" id="btn-finalize" ${ready ? '' : 'disabled aria-describedby="nr"'}>Finalize and publish results</button>
       ${ready ? '' : '<p class="small" id="nr" style="margin-top:.4rem">This unlocks when every item in the checklist is ticked.</p>'}${reqHtml}`;
@@ -118,15 +119,15 @@
     const s = MC.state; if (!s) return;
     const o = e.target.closest('[data-open]'), c = e.target.closest('[data-close]'), ro = e.target.closest('[data-reopen]'), d = e.target.closest('[data-detail]');
     if (o) {
-      const r = s.readers.find((x) => x.id === o.dataset.open); const cur = s.readers.find((x) => x.judging_status === 'open');
-      if (cur) { const yes = await MC.confirmBox('Close ' + cur.student_name + ' first?', `<p>Judging is still open for <strong>${esc(cur.student_name)}</strong>. Close it and open <strong>${esc(r.student_name)}</strong>?</p>`, 'Close and open next'); if (!yes) return; }
-      else if (r.judging_status === 'closed') { const yes = await MC.confirmBox('Open judging again?', `<p>${esc(r.student_name)} was already judged. Open judging again so judges can finish or re-score?</p>`, 'Open judging'); if (!yes) return; }
-      await MC.withBusy(o, async () => { await api.openReader(r.id, !!cur); MC.toast('Judging open for ' + r.student_name + '.'); await MC.refresh(); });
+      const r = s.entries.find((x) => x.id === o.dataset.open); const cur = s.entries.find((x) => x.judging_status === 'open');
+      if (cur) { const yes = await MC.confirmBox('Close ' + cur.student_name + ' first?', `<p>Judging is still open for <strong>${esc(cur.student_name)}</strong> (${esc(cur.round)}). Close it and open <strong>${esc(r.student_name)}</strong> (${esc(r.round)})?</p>`, 'Close and open next'); if (!yes) return; }
+      else if (r.judging_status === 'closed') { const yes = await MC.confirmBox('Open judging again?', `<p>${esc(r.student_name)} was already judged in ${esc(r.round)}. Open judging again so judges can finish or re-score?</p>`, 'Open judging'); if (!yes) return; }
+      await MC.withBusy(o, async () => { await api.openEntry(r.id, !!cur); MC.toast('Judging open for ' + r.student_name + ' (' + r.round + ').'); await MC.refresh(); });
     } else if (c) {
-      await MC.withBusy(c, async () => { await api.closeReader(c.dataset.close); MC.toast('Judging closed.'); await MC.refresh(); });
+      await MC.withBusy(c, async () => { await api.closeEntry(c.dataset.close); MC.toast('Judging closed.'); await MC.refresh(); });
     } else if (ro) {
-      const [rid, jid] = ro.dataset.reopen.split('|'); const r = s.readers.find((x) => x.id === rid); const p = MC.panelRows(s).find((x) => x.judge_id === jid);
-      const yes = await MC.confirmBox('Reopen this sheet?', `<p>${esc(p.label)} (${esc(p.name)}) will be able to edit their scores for <strong>${esc(r.student_name)}</strong> again, then turn them in again.</p>`, 'Reopen for editing');
+      const [rid, jid] = ro.dataset.reopen.split('|'); const r = s.entries.find((x) => x.id === rid); const p = MC.panelRows(s).find((x) => x.judge_id === jid);
+      const yes = await MC.confirmBox('Reopen this sheet?', `<p>${esc(p.label)} (${esc(p.name)}) will be able to edit their scores for <strong>${esc(r.student_name)}</strong> in ${esc(r.round)} again, then turn them in again.</p>`, 'Reopen for editing');
       if (!yes) return;
       await MC.withBusy(ro, async () => { await api.reopenSheet(rid, jid); MC.toast('Sheet reopened.'); await MC.refresh(); });
     } else if (d) {

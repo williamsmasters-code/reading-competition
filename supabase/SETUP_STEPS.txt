@@ -38,8 +38,12 @@ BEFORE YOU START
                         nothing they show changes and no score is touched.
      09_usernames.sql   sign in with a username OR an email (adds profiles.username and the
                         login_email() lookup). Existing accounts keep their emails.
+     10_multi_round.sql readers in several rounds: one entry per reader per round, scores and
+                        score sheets per round, a running order per round (see MULTI-ROUND below).
    All files are safe to run again (idempotent). 08_setup.sql can be run before or after
    seed_readers.sql. If 02_rls.sql is ever run again, run 08_setup.sql again after it.
+   If 02, 03 or 08 is ever run again, run 10_multi_round.sql again after it (02, 03 and 08
+   put back the old one-round functions; 10 replaces them again).
 
    STATUS (Nov 10, 2026, about 7:05 PM AST): 01-05, seed_readers, 07 and 08_setup are all
    applied on the live project (vauivlcifbtrjfxkdspi). The 6 readers map to Just Harriet /
@@ -134,8 +138,9 @@ USERNAMES (sign in with a username or an email)  - built locally Nov 26, 2026; n
    b. Redeploy the Edge Function admin-users (new: username on Add user, set_username,
       remove-email, no login email for username-only accounts):
         supabase functions deploy admin-users --no-verify-jwt --project-ref vauivlcifbtrjfxkdspi
-   c. Push the site (service worker v1.2.5) so GitHub Pages publishes the new login page and
-      the Users & roles changes.
+   c. Push the site so GitHub Pages publishes the new login page and the Users & roles
+      changes. (The push now also carries the multi-round update, service worker v1.2.6:
+      follow the COMBINED GO-LIVE ORDER at the end of this file.)
    Do a before b: the new function writes profiles.username, which exists only after 09.
    If the site goes out before 09, email sign-in still works (username sign-in falls back to
    the hidden email and simply fails until the accounts have usernames).
@@ -149,3 +154,51 @@ USERNAMES (sign in with a username or an email)  - built locally Nov 26, 2026; n
    username-only accounts; accounts with a real email (e.g. the Site Admin) can keep signing
    in with their email and need no username.
 
+MULTI-ROUND (every reader can read in every round)  - built locally Nov 26, 2026; needs Daniel's OK
+   What changes:
+   - Each reader can read in one or more rounds. A new reader is put in every round. Adding a
+     round (Setup > Rounds > +) puts every reader in it, at the end of that round's order.
+   - Setup > "Readers, rounds & running order": each reader shows their rounds and the Item
+     they read in each. "Edit details" has a tick box per round, an Item pick-list per round
+     ("Use the round's default" unless one reader reads something else), and the District.
+   - Each round has its own running order (all of Round 1 before Round 2). The Head Judge
+     opens and closes judging for one reader in one round at a time.
+   - Judges see one row per reader per round, grouped by round; the score sheet header shows
+     that round and that round's Item. Each round has its own score sheet per judge.
+   - Overall place = all rounds and all judges added up. The public page shows the overall
+     ranking only (no per-round results). Same criteria in every round.
+   - Finalize needs judging closed for every reader in every round, and every judge's sheet
+     turned in for every reader in every round.
+   - Excel export: one tab per reader per round, named "R1 Student 1", "R2 Student 3" and so
+     on, with the round in cell J3. The results summary adds a column per round.
+   - Guards: a round can't be removed once anyone has a score in it, or while judging is open
+     in it. Unticking a round for a reader who already has saved scores in it asks first, and
+     then clears those scores (not allowed while results are posted).
+
+   What 10_multi_round.sql does to the live data (checked read-only Nov 26, 2026: 2 rounds,
+   Round 1 default Narrative, Round 2 default News Item, 6 readers all in Round 1, 0 scores,
+   0 sheets): it puts all 6 readers in Round 1 AND Round 2 (12 entries), each round in the
+   current running order, all "not opened". Round 1 reads Narrative, Round 2 reads News Item.
+   No reader, item, round or district is deleted. Old scores (there are none) would move to
+   the reader's Round 1 entry. The old single-round columns on readers stay but are no longer
+   used. The old judging functions (save_scores, turn_in_sheet, reopen_sheet, open_reader,
+   close_reader, set_reader_details) are removed and replaced by new ones.
+
+   Run 10 right before pushing the site: once 10 has run, the site that is live now can no
+   longer save scores or open judging, and the new site needs 10. Nobody is scoring yet, so a
+   few minutes between the two does no harm.
+
+COMBINED GO-LIVE ORDER (usernames + multi-round; each step needs Daniel's OK)
+   1. Run supabase/09_usernames.sql (Dashboard > SQL Editor, paste, Run).
+      Check: the last query lists the accounts with an empty username column.
+   2. Redeploy the Edge Function admin-users:
+        supabase functions deploy admin-users --no-verify-jwt --project-ref vauivlcifbtrjfxkdspi
+   3. Run supabase/10_multi_round.sql (Dashboard > SQL Editor, paste, Run).
+      Check: the last query lists 12 rows: the 6 readers in Round 1 (Narrative), then the
+      same 6 in Round 2 (News Item), all not_opened.
+   4. Push the site (git push; service worker v1.2.6). GitHub Pages publishes it in a minute
+      or two. Open the site once and reload so phones pick up v1.2.6.
+   5. Smoke test: Site Admin > Setup shows each reader with "Round 1: Narrative" and
+      "Round 2: News Item"; Head Judge > Running order shows Round 1 then Round 2. Do not
+      open judging for real readers before the day.
+   Steps 1-2 can be done any time before 3-4. Steps 3 and 4 go together, 3 first.
