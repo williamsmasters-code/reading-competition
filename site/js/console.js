@@ -10,9 +10,12 @@
     try { me = await api.me(); } catch (e) { console.warn(e); }
     if (!me || !me.role || !me.active) { location.replace('login.html'); return; }
     if (!o.roles.includes(me.role)) { location.replace(homeFor(me.role)); return; }
-    $('#who').innerHTML = 'Signed in as <strong>' + esc(me.full_name || me.email) + '</strong> · <button type="button" class="linkish" id="embtn">Change email</button> · <button type="button" class="linkish" id="pwbtn">Change password</button> · <button type="button" class="linkish" id="logout">Log out</button>';
+    // Username-only accounts (hidden <username>@mcrc.local email) have no email to change here;
+    // the Site Admin can add one for them under Users & roles.
+    const noEmail = MC.isHiddenEmail(me.email);
+    $('#who').innerHTML = 'Signed in as <strong>' + esc(me.full_name || me.username || MC.realEmail(me.email)) + '</strong> · ' + (noEmail ? '' : '<button type="button" class="linkish" id="embtn">Change email</button> · ') + '<button type="button" class="linkish" id="pwbtn">Change password</button> · <button type="button" class="linkish" id="logout">Log out</button>';
     $('#logout').onclick = async () => { await api.signOut(); location.href = 'index.html'; };
-    $('#embtn').onclick = async () => {
+    if (!noEmail) $('#embtn').onclick = async () => {
       const v = await MC.dialog({ title: 'Change my login email', html: '<p class="small">Now: <strong>' + esc(me.email) + '</strong></p>' + (api.demo ? '' : '<p class="small">We will email a confirmation link. Your login email changes only after you click it (Supabase may also ask you to confirm from your current address).</p>'),
         fields: [{ name: 'email', label: 'New email', type: 'email', required: true, autocomplete: 'email' }], ok: 'Change email' });
       if (!v) return;

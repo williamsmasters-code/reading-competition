@@ -36,6 +36,8 @@ BEFORE YOU START
                         Existing readers are mapped automatically (Just Harriet / Round 1 / ONE
                         become the first Item, Round 1's default and the first District);
                         nothing they show changes and no score is touched.
+     09_usernames.sql   sign in with a username OR an email (adds profiles.username and the
+                        login_email() lookup). Existing accounts keep their emails.
    All files are safe to run again (idempotent). 08_setup.sql can be run before or after
    seed_readers.sql. If 02_rls.sql is ever run again, run 08_setup.sql again after it.
 
@@ -114,4 +116,36 @@ LOGIN EMAILS (Add user / Reset password)  - built locally Nov 10, 2026; needs Da
    c. Push the site update (new dialog wording, "Choose your own password" page).
    Supabase's built-in email only delivers to members of the Supabase organization's
    team, about 2 emails an hour. See PASTE_STEPS.txt.
+
+USERNAMES (sign in with a username or an email)  - built locally Nov 26, 2026; needs Daniel's OK
+   What changes: the login box says "Username or email". The Site Admin can give anyone a
+   username (Users & roles > Edit) and can make an account with a username and NO email
+   (Add user: fill Username, leave Email empty). The 6 existing accounts keep signing in with
+   their emails; their username stays empty until the Site Admin sets one.
+   Behind the scenes Supabase Auth still needs an email, so a username-only account gets a
+   hidden one, <username>@mcrc.local. Nobody types it, it is never emailed, and the site shows
+   "Email: none" instead. Renaming a username-only account moves the hidden email with it.
+   "Send login email" is greyed out (and skipped by the function) when there is no real email.
+   Rules for usernames: 3-30 characters, lowercase letters, numbers, dot, dash, underscore.
+
+   Go-live order (each step needs Daniel's OK):
+   a. Run supabase/09_usernames.sql (Dashboard > SQL Editor, paste, Run). Safe to run again.
+      The last query lists the accounts with an empty username column.
+   b. Redeploy the Edge Function admin-users (new: username on Add user, set_username,
+      remove-email, no login email for username-only accounts):
+        supabase functions deploy admin-users --no-verify-jwt --project-ref vauivlcifbtrjfxkdspi
+   c. Push the site (service worker v1.2.5) so GitHub Pages publishes the new login page and
+      the Users & roles changes.
+   Do a before b: the new function writes profiles.username, which exists only after 09.
+   If the site goes out before 09, email sign-in still works (username sign-in falls back to
+   the hidden email and simply fails until the accounts have usernames).
+
+   Username lookup (security): login_email(username) is callable before sign-in. It returns
+   only the login email of the one active account whose username matches exactly, otherwise
+   nothing: no wildcards, no lists, no other columns. A password is still needed to sign in,
+   and Supabase Auth rate-limits sign-in attempts. The trade-off: someone who guesses a
+   username learns that account's login email. For username-only accounts that is just the
+   hidden <username>@mcrc.local (nothing private). So the safest set-up is: judges get
+   username-only accounts; accounts with a real email (e.g. the Site Admin) can keep signing
+   in with their email and need no username.
 

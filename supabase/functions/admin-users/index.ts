@@ -8,7 +8,11 @@
 // Optional secret: supabase secrets set ALLOWED_ORIGINS="https://williamsmasters-code.github.io" --project-ref <PROJECT-REF>
 //
 // Request (POST JSON, with the admin's normal Authorization: Bearer <access token>):
-//   {action:"create_user", email, password, full_name, role:"judge"|"head_judge"|"site_admin", add_to_panel?:true, send_email?:true}
+//   {action:"create_user", username?, email?, password, full_name, role:"judge"|"head_judge"|"site_admin", add_to_panel?:true, send_email?:true}
+//      A username, an email, or both. With a username and no email the account gets a hidden
+//      login email <username>@mcrc.local (pre-confirmed, never emailed, never shown on the site).
+//   {action:"set_username", user_id, username}   username "" removes it (only if the account has a real email).
+//      For a username-only account the hidden login email changes with it.
 //   {action:"reset_password", user_id, password, send_email?:true}
 //
 // Login emails: the password the Site Admin types works at once and keeps working until the
@@ -18,11 +22,19 @@
 // never in the email. A recovery link does not change or cancel the password. Built-in email
 // allows only about 2 emails an hour; when that limit is hit the account/password change still
 // happens and the reply says the email was not sent.
+//   {action:"update_email", user_id, email}   email "" removes a real email from an account that has a username.
 //   {action:"set_active", user_id, active:true|false}
 //   {action:"delete_user", user_id}
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const ROLES = ["site_admin", "head_judge", "judge"];
+// Usernames: same rule as supabase/09_usernames.sql and site/js/core.js.
+const USERNAME_RE = /^[a-z0-9._-]{3,30}$/;
+const HIDDEN_DOMAIN = "mcrc.local";
+const hiddenEmail = (u: string) => `${u}@${HIDDEN_DOMAIN}`;
+const isHidden = (e: string | null | undefined) => !!e && e.toLowerCase().endsWith("@" + HIDDEN_DOMAIN);
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const USERNAME_MSG = "Usernames use 3 to 30 lowercase letters, numbers, dots, dashes or underscores (no spaces).";
 const ROLE_LABEL: Record<string, string> = { site_admin: "Site Admin", head_judge: "Head Judge", judge: "Judge" };
 // Where the "Choose your own password" link lands (login.html handles type=recovery links).
 const SITE = (Deno.env.get("SITE_URL") ?? "https://williamsmasters-code.github.io/reading-competition/").replace(/\/?$/, "/");
@@ -100,11 +112,15 @@ Deno.serve(async (req) => {
 
   try {
     if (action === "create_user") {
-      const email = String(body.email ?? "").trim().toLowerCase();
+      const username = String(body.username ?? "").trim().toLowerCase();
+      let email = String(body.email ?? "").trim().toLowerCase();
       const password = String(body.password ?? "");
       const full_name = String(body.full_name ?? "").trim().slice(0, 100);
       const role = String(body.role ?? "judge");
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return out(400, { error: "Type a valid email address." });
+      if (!username && !email) return out(400, { error: "Type a username or an email (or both)." });
+      if (username && !USERNAME_RE.test(username)) return out(400, { error: USERNAME_MSG });
+      if (email && !EMAIL_RE.test(email)) return out(400, { error: "Type a valid email address." });
+      if (email && isHidden(email)) return out(400, { error: "Emails ending in @" + HIDDEN_DOMAIN + " are reserved. Leave the email empty instead." });
       if (password.length < 8) return out(400, { error: "The password must be at least 8 characters." });
       if (!full_name) return out(400, { error: "Type the person's name." });
       if (!ROLES.includes(role)) return out(400, { error: "Pick a role." });
@@ -112,21 +128,35 @@ Deno.serve(async (req) => {
         const { count } = await admin.from("profiles").select("id", { count: "exact", head: true }).eq("role", role);
         if ((count ?? 0) > 0) return out(409, { error: role === "site_admin" ? "There is already a Site Admin." : "There is already a Head Judge." });
       }
+      if (username) {
+        const { data: taken } = await admin.from("profiles").select("id").eq("username", username).maybeSingle();
+        if (taken) return out(409, { error: "That username is already taken. Pick another one." });
+      }
+      const realEmail = !!email;
+      if (!email) email = hiddenEmail(username);
       const { data, error } = await admin.auth.admin.createUser({
         email, password, email_confirm: true,
         user_metadata: { full_name, role_label: ROLE_LABEL[role], email_reason: "new_account" }, app_metadata: { role },
       });
-      if (error) return out(400, { error: error.message });
+      if (error) {
+        if (/already|registered|exists/i.test(error.message)) return out(409, { error: realEmail ? "Another account already uses that email." : "That username is already taken. Pick another one." });
+        return out(400, { error: error.message });
+      }
       const id = data.user!.id;
-      // The database trigger made the profile; make sure name/role are set.
-      await admin.from("profiles").update({ full_name, role }).eq("id", id);
+      // The database trigger made the profile; make sure name/role/username are set.
+      const { error: upErr } = await admin.from("profiles").update({ full_name, role, username: username || null }).eq("id", id);
+      if (upErr) { // e.g. the username was taken a moment ago: undo so no half-made account is left
+        await admin.auth.admin.deleteUser(id);
+        return out(409, { error: /duplicate|unique/i.test(upErr.message) ? "That username is already taken. Pick another one." : upErr.message });
+      }
       if (role === "judge" && body.add_to_panel) {
         const { data: seats } = await admin.from("panel").select("seat").order("seat", { ascending: false }).limit(1);
         const seat = ((seats?.[0]?.seat as number | undefined) ?? 0) + 1;
         await admin.from("panel").insert({ judge_id: id, seat });
       }
-      const mail: Mail = body.send_email === false ? { sent: false, skipped: true } : await sendLoginEmail(email, "new_account");
-      await log("create_user", { id, email, role, email_sent: mail.sent });
+      // No real email = nothing to send to (hidden emails are never mailed).
+      const mail: Mail = (body.send_email === false || !realEmail) ? { sent: false, skipped: true } : await sendLoginEmail(email, "new_account");
+      await log("create_user", { id, email: realEmail ? email : null, username: username || null, role, email_sent: mail.sent });
       return out(200, { ok: true, id, email_sent: mail.sent, warning: mail.warning });
     }
 
@@ -139,7 +169,7 @@ Deno.serve(async (req) => {
       const { data: u, error } = await admin.auth.admin.updateUserById(user_id, { password });
       if (error) return out(400, { error: error.message });
       let mail: Mail = { sent: false, skipped: true };
-      if (body.send_email !== false && u?.user?.email) {
+      if (body.send_email !== false && u?.user?.email && !isHidden(u.user.email)) {
         const { data: p } = await admin.from("profiles").select("full_name, role").eq("id", user_id).maybeSingle();
         await admin.auth.admin.updateUserById(user_id, { user_metadata: { ...(u.user.user_metadata ?? {}), full_name: p?.full_name ?? "", role_label: ROLE_LABEL[p?.role ?? ""] ?? "", email_reason: "password_reset" } });
         mail = await sendLoginEmail(u.user.email, "password_reset");
@@ -150,14 +180,47 @@ Deno.serve(async (req) => {
     if (action === "update_email") {
       // Site Admin changes someone's login email (their own included). Takes effect at once,
       // no confirmation email; the auth.users trigger (07_email_sync.sql) updates profiles.email.
-      const email = String(body.email ?? "").trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return out(400, { error: "Type a valid email address." });
-      const { data: old } = await admin.from("profiles").select("email").eq("id", user_id).maybeSingle();
+      // An empty email removes the real email from an account that has a username: it goes back
+      // to the hidden <username>@mcrc.local login email and signs in with the username only.
+      let email = String(body.email ?? "").trim().toLowerCase();
+      const { data: old } = await admin.from("profiles").select("email, username").eq("id", user_id).maybeSingle();
       if (!old) return out(404, { error: "Unknown account." });
+      if (!email) {
+        if (!old.username) return out(400, { error: "This account has no username, so it needs an email to sign in. Set a username first." });
+        email = hiddenEmail(old.username);
+      } else {
+        if (!EMAIL_RE.test(email)) return out(400, { error: "Type a valid email address." });
+        if (isHidden(email)) return out(400, { error: "Emails ending in @" + HIDDEN_DOMAIN + " are reserved. Leave the email empty instead." });
+      }
+      if (email === (old.email ?? "").toLowerCase()) return out(200, { ok: true });
       const { error } = await admin.auth.admin.updateUserById(user_id, { email, email_confirm: true });
       if (error) return out(400, { error: /already|registered|exists/i.test(error.message) ? "Another account already uses that email." : error.message });
       await admin.from("profiles").update({ email }).eq("id", user_id); // belt and braces; trigger does the same
-      await log("update_email", { id: user_id, from: old.email, to: email });
+      await log("update_email", { id: user_id, from: isHidden(old.email) ? null : old.email, to: isHidden(email) ? null : email });
+      return out(200, { ok: true });
+    }
+    if (action === "set_username") {
+      const username = String(body.username ?? "").trim().toLowerCase();
+      if (username && !USERNAME_RE.test(username)) return out(400, { error: USERNAME_MSG });
+      const { data: old } = await admin.from("profiles").select("email, username").eq("id", user_id).maybeSingle();
+      if (!old) return out(404, { error: "Unknown account." });
+      if ((old.username ?? "") === username) return out(200, { ok: true });
+      const hidden = isHidden(old.email);
+      if (!username && hidden) return out(400, { error: "This account has no email, so it needs a username to sign in. Give it an email first." });
+      if (username) {
+        const { data: taken } = await admin.from("profiles").select("id").eq("username", username).neq("id", user_id).maybeSingle();
+        if (taken) return out(409, { error: "That username is already taken. Pick another one." });
+      }
+      if (hidden) { // username-only account: its hidden login email follows the username
+        const { error } = await admin.auth.admin.updateUserById(user_id, { email: hiddenEmail(username), email_confirm: true });
+        if (error) return out(409, { error: /already|registered|exists/i.test(error.message) ? "That username is already taken. Pick another one." : error.message });
+      }
+      const { error: upErr } = await admin.from("profiles").update(hidden ? { username, email: hiddenEmail(username) } : { username: username || null }).eq("id", user_id);
+      if (upErr) {
+        if (hidden) await admin.auth.admin.updateUserById(user_id, { email: old.email, email_confirm: true }); // put the old login back
+        return out(409, { error: /duplicate|unique/i.test(upErr.message) ? "That username is already taken. Pick another one." : upErr.message });
+      }
+      await log("set_username", { id: user_id, from: old.username ?? null, to: username || null });
       return out(200, { ok: true });
     }
     if (action === "set_active") {

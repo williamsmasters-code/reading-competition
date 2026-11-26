@@ -25,7 +25,8 @@
     <h2 id="lh">Sign in</h2>
     <p class="small">For the Site Admin, Head Judge and Judges. Accounts are made by the Site Admin; there is no public sign-up.</p>
     <form id="f" novalidate>
-      <label>Email<input type="email" name="email" autocomplete="username" required inputmode="email"></label>
+      <label>Username or email<input type="text" name="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="login-hint"></label>
+      <p class="small" id="login-hint">Type the username the Site Admin gave you, or your email.</p>
       <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
       <p class="warn" id="msg" role="alert" hidden></p>
       <div class="btnrow"><button class="btn" type="submit">Sign in</button> <a class="btn ghost" href="index.html">Back to home</a></div>
@@ -97,10 +98,10 @@
   }
   f.onsubmit = async (e) => {
     e.preventDefault(); msg.hidden = true;
-    const email = f.email.value.trim(), pw = f.password.value;
-    if (!email || (!pw && !api.demo)) { msg.textContent = 'Type your email and password.'; msg.hidden = false; return; }
+    const login = f.login.value.trim(), pw = f.password.value;
+    if (!login || (!pw && !api.demo)) { msg.textContent = 'Type your username (or email) and password.'; msg.hidden = false; return; }
     const b = f.querySelector('button[type=submit]'); b.disabled = true; b.textContent = 'Signing in…';
-    try { go(await api.signIn(email, pw)); }
+    try { go(await api.signIn(login, pw)); }
     catch (err) { msg.textContent = err.message; msg.hidden = false; b.disabled = false; b.textContent = 'Sign in'; }
   };
   if (api.demo) {

@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: probs.append(('pageerror', str(e))))
     def fresh(): pg.goto(B + 'index.html'); pg.evaluate("localStorage.clear(); sessionStorage.clear()"); pg.goto('about:blank')
     def login(email, pw='Password-123', dest=None):
-        fresh(); pg.goto(B + 'login.html'); pg.fill('input[name=email]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
+        fresh(); pg.goto(B + 'login.html'); pg.fill('input[name=login]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
         if dest:
             try: pg.wait_for_url('**/' + dest, timeout=10000); pg.wait_for_timeout(1200); return True
             except Exception: return False

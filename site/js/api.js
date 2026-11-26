@@ -15,7 +15,7 @@
     const chk = (r) => { if (r.error) throw new Error(friendly(r.error)); return r.data; };
     const friendly = (e) => {
       const m = (e && (e.message || e.error_description)) || String(e);
-      if (/Invalid login credentials/i.test(m)) return 'That email and password do not match. Ask the Site Admin if you need a new password.';
+      if (/Invalid login credentials/i.test(m)) return 'That username or email and password do not match. Ask the Site Admin if you need a new password.';
       if (/Failed to fetch|NetworkError|network/i.test(m)) return 'No connection to the server. Your work is kept on this device; try again in a moment.';
       if (/JWT|session|not authenticated/i.test(m)) return 'Your sign-in has expired. Please sign in again.';
       return m;
@@ -24,12 +24,27 @@
 
     const api = {
       demo: false,
-      async signIn(email, password) {
+      // login = a username or an email. Anything with "@" is an email. A username is turned into
+      // the account's login email by the login_email() database function (09_usernames.sql);
+      // if that function is not there yet, the hidden <username>@mcrc.local email is tried.
+      async signIn(login, password) {
         const c = await sb();
+        const email = await api.loginEmail(login);
         chk(await c.auth.signInWithPassword({ email, password }));
         const me = await api.me();
         if (!me || !me.role || !me.active) { await c.auth.signOut(); throw new Error('This account does not have access yet. Ask the Site Admin.'); }
         return me;
+      },
+      async loginEmail(login) {
+        const v = String(login || '').trim();
+        if (v.includes('@')) return v.toLowerCase();
+        const u = MC.normUsername(v);
+        if (!MC.USERNAME_RE.test(u)) throw new Error('That username or email and password do not match. Ask the Site Admin if you need a new password.');
+        const c = await sb();
+        const r = await c.rpc('login_email', { p_login: u });
+        if (!r.error && r.data) return String(r.data);
+        if (r.error && /Failed to fetch|NetworkError|network/i.test(r.error.message || '')) throw new Error(friendly(r.error));
+        return u + '@' + MC.HIDDEN_EMAIL_DOMAIN; // unknown username: sign-in then fails with the usual message
       },
       async signOut() { const c = await sb(); await c.auth.signOut(); },
       async me() {
@@ -45,6 +60,7 @@
       // trigger then copies it into profiles.email.
       async changeEmail(email) {
         const c = await sb();
+        if (MC.isHiddenEmail(email)) throw new Error('Emails ending in @mcrc.local are reserved.');
         const back = new URL('login.html', location.href).href.split('#')[0].split('?')[0];
         const d = chk(await c.auth.updateUser({ email: String(email).trim().toLowerCase() }, { emailRedirectTo: back }));
         return { pending: !!(d && d.user && d.user.new_email) || (d && d.user && d.user.email !== String(email).trim().toLowerCase()) };
@@ -182,14 +198,16 @@
       'Were all words pronounced distinctly?', 'Were key words emphasized?', 'Was mood or feeling conveyed effectively?', 'Was volume used effectively?',
       'Was pitch used effectively?', 'Was the selection read at an appropriate rate for audience and purpose?',
       'Did the student appear relaxed, confident and able to recover quickly if a mistake was made?'];
+    // Demo usernames. Example Judge E is username-only (hidden login email, shown as "none").
+    const DEMO_USERNAMES = { 'u-head': 'example.head', 'u-j1': 'example.judge.a', 'u-j2': 'example.judge.b', 'u-j3': 'example.judge.c', 'u-j4': 'example.judge.d', 'u-j5': 'example.judge.e' };
     const COMMENTS = ['EXAMPLE: Clear and confident.', 'EXAMPLE: Lovely expression.', 'EXAMPLE: Watch the pace.', '', '', ''];
 
     function seed(scenario) {
-      const P = (id, full_name, email, role) => ({ id, full_name, email, role, active: true, created_at: now() });
+      const P = (id, full_name, email, role) => ({ id, full_name, email, role, username: DEMO_USERNAMES[id] || null, active: true, created_at: now() });
       const profiles = [P('u-admin', 'Example Admin', 'example.admin@example.com', 'site_admin'), P('u-head', 'Example Head Judge', 'example.head.judge@example.com', 'head_judge'),
         P('u-j1', 'Example Judge A', 'example.judge.a@example.com', 'judge'), P('u-j2', 'Example Judge B', 'example.judge.b@example.com', 'judge'),
         P('u-j3', 'Example Judge C', 'example.judge.c@example.com', 'judge'), P('u-j4', 'Example Judge D', 'example.judge.d@example.com', 'judge'),
-        P('u-j5', 'Example Judge E', 'example.judge.e@example.com', 'judge')];
+        P('u-j5', 'Example Judge E', 'example.judge.e@mcrc.local', 'judge')];
       const panel = [{ judge_id: 'u-head', seat: 0 }, { judge_id: 'u-j1', seat: 1 }, { judge_id: 'u-j2', seat: 2 }, { judge_id: 'u-j3', seat: 3 }, { judge_id: 'u-j4', seat: 4 }];
       const schools = [["Example Reader A", "Mt Pleasant Gov't", 4.2], ["Example Reader B", "Dover Gov't", 3.8], ["Example Reader C", "Hillsborough Gov't", 4.7],
         ["Example Reader D", "Harvey Vale Gov't", 3.7], ["Example Reader E", "St Thomas Aquinas Catholic", 3.1], ["Example Reader F", "Our Lady of the Rosary Catholic", 4.55]];
@@ -236,7 +254,14 @@
     }
     const params = new URLSearchParams(location.search);
     let st;
-    function load() { try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) { st = null; } if (!st || st.v !== 2) { st = seed('mid'); save(true); } }
+    function load() {
+      try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) { st = null; }
+      if (!st || st.v !== 2) { st = seed('mid'); save(true); return; }
+      if (st.profiles.some((p) => p.username === undefined)) { // demo saved before usernames existed
+        st.profiles.forEach((p) => { if (p.username === undefined) p.username = DEMO_USERNAMES[p.id] || null; if (p.id === 'u-j5' && p.username) p.email = p.username + '@mcrc.local'; });
+        save(true);
+      }
+    }
     const listeners = new Set();
     function save(quiet) { relabel(st); localStorage.setItem(KEY, JSON.stringify(st)); if (!quiet) setTimeout(() => listeners.forEach((f) => f()), 0); }
     if (params.get('scenario')) { st = seed(params.get('scenario')); save(true); } else load();
@@ -257,9 +282,10 @@
       demoAccounts: () => st.profiles.filter((p) => p.role && p.active).map((p) => ({ id: p.id, name: p.full_name, role: p.role, email: p.email, seat: (st.panel.find((x) => x.judge_id === p.id) || {}).seat })),
       demoSignInAs(id) { sessionStorage.setItem(UKEY, id); return api.me(); },
       resetDemo() { localStorage.removeItem(KEY); },
-      async signIn(email) {
-        const p = st.profiles.find((x) => x.email.toLowerCase() === String(email).trim().toLowerCase());
-        if (!p || !p.active || !p.role) fail('That email and password do not match. In demo mode, pick one of the example accounts below.');
+      async signIn(login) {
+        const v = String(login || '').trim().toLowerCase();
+        const p = v.includes('@') ? st.profiles.find((x) => (x.email || '').toLowerCase() === v) : st.profiles.find((x) => x.username && x.username === v);
+        if (!p || !p.active || !p.role) fail('That username or email and password do not match. In demo mode, pick one of the example accounts below.');
         sessionStorage.setItem(UKEY, p.id); return clone(p);
       },
       async signOut() { sessionStorage.removeItem(UKEY); },
@@ -268,7 +294,8 @@
       async changeEmail(email) {
         const m = me(); const e = String(email).trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) fail('Type a valid email address.');
-        if (st.profiles.some((p) => p.id !== m.id && p.email.toLowerCase() === e)) fail('Another account already uses that email.');
+        if (MC.isHiddenEmail(e)) fail('Emails ending in @mcrc.local are reserved.');
+        if (st.profiles.some((p) => p.id !== m.id && (p.email || '').toLowerCase() === e)) fail('Another account already uses that email.');
         st.profiles.find((p) => p.id === m.id).email = e; save(); return { pending: false };
       },
       async session() { return me() ? { demo: true } : null; },
@@ -478,24 +505,48 @@
       },
       async adminUsers(action, b) {
         if (!isAdmin()) fail('Only the Site Admin can manage accounts.');
+        // Mirrors supabase/functions/admin-users/index.ts (usernames, hidden <username>@mcrc.local emails).
+        const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/, USERNAME_MSG = 'Usernames use 3 to 30 lowercase letters, numbers, dots, dashes or underscores (no spaces).';
+        const hidden = (u) => u + '@' + MC.HIDDEN_EMAIL_DOMAIN;
+        const emailTaken = (e, not) => st.profiles.some((x) => x.id !== not && (x.email || '').toLowerCase() === e);
+        const userTaken = (u, not) => st.profiles.some((x) => x.id !== not && x.username === u);
         if (action === 'create_user') {
-          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email || '')) fail('Type a valid email address.');
+          const u = MC.normUsername(b.username); let e = String(b.email || '').trim().toLowerCase();
+          if (!u && !e) fail('Type a username or an email (or both).');
+          if (u && !MC.USERNAME_RE.test(u)) fail(USERNAME_MSG);
+          if (e && !EMAIL_RE.test(e)) fail('Type a valid email address.');
+          if (e && MC.isHiddenEmail(e)) fail('Emails ending in @mcrc.local are reserved. Leave the email empty instead.');
           if ((b.password || '').length < 8) fail('The password must be at least 8 characters.');
-          if (st.profiles.some((p) => p.email.toLowerCase() === b.email.toLowerCase())) fail('A user with this email address has already been registered');
           if (b.role !== 'judge' && st.profiles.some((p) => p.role === b.role)) fail(b.role === 'site_admin' ? 'There is already a Site Admin.' : 'There is already a Head Judge.');
-          const id = uid(); st.profiles.push({ id, full_name: b.full_name, email: b.email.toLowerCase(), role: b.role, active: true, created_at: now() });
+          if (u && (userTaken(u) || emailTaken(hidden(u)))) fail('That username is already taken. Pick another one.');
+          if (e && emailTaken(e)) fail('Another account already uses that email.');
+          const real = !!e; if (!e) e = hidden(u);
+          const id = uid(); st.profiles.push({ id, full_name: b.full_name, email: e, username: u || null, role: b.role, active: true, created_at: now() });
           if (b.role === 'head_judge') st.panel.push({ judge_id: id, seat: 0 });
           if (b.role === 'judge' && b.add_to_panel) st.panel.push({ judge_id: id, seat: Math.max(0, ...st.panel.map((x) => x.seat)) + 1 });
-          save(); return { ok: true, id, email_sent: b.send_email !== false };
+          save(); return { ok: true, id, email_sent: real && b.send_email !== false };
         }
         const p = st.profiles.find((x) => x.id === b.user_id) || fail('Unknown account.');
         if (action === 'update_email') {
-          const e = String(b.email || '').trim().toLowerCase();
-          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) fail('Type a valid email address.');
-          if (st.profiles.some((x) => x.id !== p.id && x.email.toLowerCase() === e)) fail('Another account already uses that email.');
+          let e = String(b.email || '').trim().toLowerCase();
+          if (!e) { if (!p.username) fail('This account has no username, so it needs an email to sign in. Set a username first.'); e = hidden(p.username); }
+          else {
+            if (!EMAIL_RE.test(e)) fail('Type a valid email address.');
+            if (MC.isHiddenEmail(e)) fail('Emails ending in @mcrc.local are reserved. Leave the email empty instead.');
+          }
+          if (emailTaken(e, p.id)) fail('Another account already uses that email.');
           p.email = e; save(); return { ok: true };
         }
-        if (action === 'reset_password') { if ((b.password || '').length < 8) fail('The password must be at least 8 characters.'); return { ok: true, email_sent: b.send_email !== false }; }
+        if (action === 'set_username') {
+          const u = MC.normUsername(b.username);
+          if (u && !MC.USERNAME_RE.test(u)) fail(USERNAME_MSG);
+          if ((p.username || '') === u) return { ok: true };
+          const hid = MC.isHiddenEmail(p.email);
+          if (!u && hid) fail('This account has no email, so it needs a username to sign in. Give it an email first.');
+          if (u && (userTaken(u, p.id) || emailTaken(hidden(u), p.id))) fail('That username is already taken. Pick another one.');
+          p.username = u || null; if (hid) p.email = hidden(u); save(); return { ok: true };
+        }
+        if (action === 'reset_password') { if ((b.password || '').length < 8) fail('The password must be at least 8 characters.'); return { ok: true, email_sent: !MC.isHiddenEmail(p.email) && b.send_email !== false }; }
         if (action === 'set_active') { if (p.id === meId()) fail('You cannot deactivate your own account.'); p.active = !!b.active; save(); return { ok: true }; }
         if (action === 'delete_user') {
           if (p.id === meId()) fail('You cannot delete your own account.');

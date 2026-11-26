@@ -6,7 +6,7 @@ Realtime, Storage, one Edge Function). Hosted on GitHub Pages under /reading-com
 FOLDERS
   site/                 the website (what GitHub Pages serves)
     index.html          public landing page: about, 2025 winner, results after posting, photos
-    login.html          sign in (accounts are made by the Site Admin only)
+    login.html          sign in with a username or an email (accounts are made by the Site Admin only)
     judge.html          Judge console        head.html   Head Judge console
     admin.html          Site Admin console   offline.html
     js/ css/ icons/     app code, styles, PWA icons
@@ -33,6 +33,9 @@ TESTS (cd tests; npm install once)
   node export_test.mjs && python3 compare_export.py     Excel export fidelity
   python3 ui_smoke.py / ui_flow.py    Playwright demo-mode (serve /tmp/ghpages, port 8766)
   node mock_supabase.mjs + ui_live_mock.py   live-mode run against a local mock Supabase
+  ui_username_mock.py          username or email sign-in, username-only accounts (same mock + demo)
+  ./run_all.sh                 the whole suite: starts the local servers, mock and Edge Function
+                               (deno), prints a pass/fail summary. ONLY="name ..." runs just those.
   ui_email_mock.py             email change, invite and password-reset links (same mock)
   Demo tests add ?demo=1 so they never touch the live project even when config.js exists.
 

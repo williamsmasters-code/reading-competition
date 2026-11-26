@@ -14,7 +14,7 @@ const PORT = +(process.env.MOCK_PORT || 54321), FN = process.env.FN_URL || 'http
 const db = new PGlite();
 await db.exec(fs.readFileSync('supabase_shim.sql', 'utf8'));
 await db.exec(`alter table auth.users add column if not exists created_at timestamptz default now();`);
-for (const f of ['01_schema', '02_rls', '03_rpcs', '04_realtime', '05_storage', '07_email_sync', '08_setup']) await db.exec(fs.readFileSync(`../supabase/${f}.sql`, 'utf8'));
+for (const f of ['01_schema', '02_rls', '03_rpcs', '04_realtime', '05_storage', '07_email_sync', '08_setup', '09_usernames']) await db.exec(fs.readFileSync(`../supabase/${f}.sql`, 'utf8'));
 await db.exec(`grant service_role to current_user;`).catch(() => {});
 const pw = new Map(), banned = new Set(), pendingEmail = new Map();
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -106,6 +106,7 @@ const server = http.createServer(async (req, res) => {
       if (who(req).role !== 'service_role') return send(res, 403, { msg: 'not admin' });
       const id = p.split('/')[5];
       if (req.method === 'POST') {
+        if ((await db.query('select 1 from auth.users where lower(email)=lower($1)', [body.email || ''])).rows.length) return send(res, 422, { code: 422, msg: 'A user with this email address has already been registered', error_code: 'email_exists' });
         const r = (await db.query('insert into auth.users (email, raw_user_meta_data, raw_app_meta_data) values (lower($1), $2, $3) returning *', [body.email, body.user_metadata || {}, body.app_metadata || {}])).rows[0];
         if (body.password) pw.set(r.id, body.password);
         return send(res, 200, userObj(r));

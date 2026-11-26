@@ -24,7 +24,7 @@ with sync_playwright() as p:
     def login(email, dest, pw='Password-123'):
         pg.goto(B + 'index.html'); pg.wait_for_timeout(300)
         pg.evaluate("localStorage.clear(); sessionStorage.clear()")
-        pg.goto(B + 'login.html'); pg.fill('input[name=email]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
+        pg.goto(B + 'login.html'); pg.fill('input[name=login]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
         if dest: pg.wait_for_url('**/' + dest, timeout=15000); pg.wait_for_timeout(1500)
         else: pg.wait_for_timeout(2500)
     def tab(h): pg.click(f'nav.tabs [role=tab][aria-controls="{h}"]'); pg.wait_for_timeout(400)

@@ -15,11 +15,11 @@ async function q(sql, params) { return (await db.query(sql, params)).rows; }
 async function err(fn) { try { await fn(); return null; } catch (e) { return e.message; } }
 
 await db.exec(fs.readFileSync('supabase_shim.sql', 'utf8'));
-for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', 'seed_readers.sql']) {
+for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql']) {
   await db.exec(fs.readFileSync(S + f, 'utf8')); console.log('ran', f);
 }
 // re-run idempotency
-for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', 'seed_readers.sql']) {
+for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql']) {
   await db.exec(fs.readFileSync(S + f, 'utf8'));
 }
 console.log('re-ran all files (idempotent)');
@@ -205,5 +205,40 @@ await q("update auth.users set email='new.j1@x.test' where id=$1", [J[0]]);   //
 ok((await q('select email from profiles where id=$1', [J[0]]))[0].email === 'new.j1@x.test', 'auth email change is copied into profiles.email');
 await as(J[0], async () => { ok((await q('select email from profiles where id=$1', [J[0]]))[0].email === 'new.j1@x.test', 'user sees their new email'); });
 await q("update auth.users set email='j1@x.test' where id=$1", [J[0]]);
+// ---- usernames (09_usernames.sql) ----
+ok((await q('select count(*)::int n from profiles where username is not null'))[0].n === 0, 'existing accounts start with no username (emails keep working)');
+await q("update profiles set username='judge.one' where id=$1", [J[0]]);              // as the admin-users function (service role) does
+const UO = await mk('judge.six@mcrc.local', 'judge', 'Username Only');
+await q("update profiles set username='judge.six' where id=$1", [UO]);
+ok(!!(await err(() => q("update profiles set username='Judge.One' where id=$1", [J[1]]))), 'username must be lowercase (format check)');
+ok(!!(await err(() => q("update profiles set username='ab' where id=$1", [J[1]]))), 'username needs at least 3 characters');
+ok(!!(await err(() => q("update profiles set username='has space' where id=$1", [J[1]]))), 'username cannot contain spaces');
+ok(!!(await err(() => q("update profiles set username='a@b' where id=$1", [J[1]]))), 'username cannot contain @');
+ok(!!(await err(() => q("update profiles set username='judge.one' where id=$1", [J[1]]))), 'usernames are unique');
+await as('anon', async () => {
+  ok((await q("select login_email('judge.one') v"))[0].v === 'j1@x.test', 'anon login_email(username) returns that account\'s login email');
+  ok((await q("select login_email('  JUDGE.ONE ') v"))[0].v === 'j1@x.test', 'login_email ignores case and outer spaces');
+  ok((await q("select login_email('judge.six') v"))[0].v === 'judge.six@mcrc.local', 'login_email for a username-only account returns its hidden email');
+  ok((await q("select login_email('nobody.here') v"))[0].v === null, 'unknown username -> NULL');
+  ok((await q("select login_email('judge%') v"))[0].v === null && (await q("select login_email('') v"))[0].v === null, 'no wildcard / empty matches');
+  ok((await q("select login_email(null) v"))[0].v === null, 'NULL input -> NULL');
+  ok(!!(await err(() => q('select username from profiles'))), 'anon still cannot read profiles (no username list)');
+});
+await q("update profiles set active=false where id=$1", [UO]);
+await as('anon', async () => { ok((await q("select login_email('judge.six') v"))[0].v === null, 'deactivated account -> NULL'); });
+await q("update profiles set active=true where id=$1", [UO]);
+await as(J[0], async () => {
+  const e = await err(() => q("update profiles set username='hacked' where id=$1", [J[0]]));
+  ok(!!e, 'a user cannot set their own username: ' + (e || 'allowed!'));
+});
+await as(A, async () => {
+  const e = await err(() => q("update profiles set username='admin.set' where id=$1", [J[1]]));
+  ok(!!e, 'even the Site Admin cannot write username directly (only the admin-users function can): ' + (e || 'allowed!'));
+  ok((await q('select username from profiles where id=$1', [J[0]]))[0].username === 'judge.one', 'Site Admin can read usernames');
+});
+await as(H, async () => { ok((await q('select username from profiles where id=$1', [J[0]]))[0].username === 'judge.one', 'Head Judge can read judge usernames'); });
+await as(J[1], async () => { ok((await q('select * from profiles')).length === 1, 'a judge still sees only their own profile'); });
+await q("update auth.users set email='judge.seven@mcrc.local' where id=$1", [UO]);
+ok((await q('select email from profiles where id=$1', [UO]))[0].email === 'judge.seven@mcrc.local', 'renaming a username-only account: new hidden email synced into profiles');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

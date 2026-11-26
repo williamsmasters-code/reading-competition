@@ -74,9 +74,9 @@
         let input;
         if (f.type === 'select') input = `<select ${base}>${f.options.map((op) => `<option value="${esc(op.value)}"${String(op.value) === String(f.value) ? ' selected' : ''}>${esc(op.label)}</option>`).join('')}</select>`;
         else if (f.type === 'textarea') input = `<textarea ${base} rows="3">${esc(f.value || '')}</textarea>`;
-        else if (f.type === 'checkbox') return `<label class="chk full"><input type="checkbox" name="${esc(f.name)}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`;
+        else if (f.type === 'checkbox') return `<label class="chk full"><input type="checkbox" name="${esc(f.name)}" ${f.value ? 'checked' : ''}> <span data-lbl>${esc(f.label)}</span></label>`;
         else input = `<input type="${esc(f.type || 'text')}" ${base} value="${esc(f.value == null ? '' : f.value)}">`;
-        return `<label class="${f.half ? '' : 'full'}">${esc(f.label)}${input}</label>`;
+        return `<label class="${f.half ? '' : 'full'}">${esc(f.label)}${input}${f.hint ? `<span class="small hint">${esc(f.hint)}</span>` : ''}</label>`;
       }).join('');
       wrap.innerHTML = `<form class="modal-card" role="dialog" aria-modal="true" aria-labelledby="${id}" novalidate>
         <h2 id="${id}">${esc(o.title || '')}</h2>${o.html || ''}${fields ? `<div class="form">${fields}</div>` : ''}
@@ -106,8 +106,12 @@
           if (f.required && !vals[f.name]) { const er = form.querySelector('[data-err]'); er.textContent = 'Please fill in "' + f.label + '".'; er.hidden = false; el.focus(); return; }
           if (f.minlength && vals[f.name].length < f.minlength) { const er = form.querySelector('[data-err]'); er.textContent = '"' + f.label + '" needs at least ' + f.minlength + ' characters.'; er.hidden = false; el.focus(); return; }
         }
+        // Optional extra check: o.validate(vals) returns an error message (or [message, fieldName]).
+        const bad = o.validate ? o.validate(vals) : null;
+        if (bad) { const [m, fname] = Array.isArray(bad) ? bad : [bad]; const er = form.querySelector('[data-err]'); er.textContent = m; er.hidden = false; const el = fname && form.elements.namedItem(fname); if (el && el.focus) el.focus(); return; }
         close(vals);
       };
+      if (o.onOpen) o.onOpen(form);
       const firstInput = form.querySelector('input,select,textarea') || form.querySelector('button[type=submit]');
       setTimeout(() => firstInput && firstInput.focus(), 0);
     });
@@ -186,7 +190,16 @@
   }
   const panelLabel = (p) => (p.seat === 0 ? 'Head Judge' : 'Judge ' + p.seat);
   const roleLabel = (r) => ({ site_admin: 'Site Admin', head_judge: 'Head Judge', judge: 'Judge' }[r] || 'No access');
+  // Usernames: lowercase letters, digits, dot, dash, underscore; 3-30 characters (same rule as 09_usernames.sql).
+  // An account made with a username and no email gets a hidden login email <username>@mcrc.local
+  // in Supabase Auth. Nobody types or sees it; the site shows "none" instead.
+  const HIDDEN_EMAIL_DOMAIN = 'mcrc.local';
+  const USERNAME_RE = /^[a-z0-9._-]{3,30}$/;
+  const normUsername = (u) => String(u == null ? '' : u).trim().toLowerCase();
+  const isHiddenEmail = (e) => /@mcrc\.local$/i.test(String(e || ''));
+  const realEmail = (e) => (e && !isHiddenEmail(e) ? String(e) : '');
   const homeFor = (role) => ({ site_admin: 'admin.html', head_judge: 'head.html', judge: 'judge.html' }[role] || 'login.html');
 
-  window.MC = { cfg, configured, demo, client, $, $$, esc, fmtDate, fmtTime, fmtStamp, ordinal, toast, dialog, confirmBox, tabs, ranking, panelLabel, roleLabel, homeFor, installButtons };
+  window.MC = { cfg, configured, demo, client, $, $$, esc, fmtDate, fmtTime, fmtStamp, ordinal, toast, dialog, confirmBox, tabs, ranking, panelLabel, roleLabel, homeFor, installButtons,
+    HIDDEN_EMAIL_DOMAIN, USERNAME_RE, normUsername, isHiddenEmail, realEmail };
 })();

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const MC = window.MC;
-  const { $, esc, api, fmtDate, fmtStamp, roleLabel } = MC;
+  const { $, esc, api, fmtDate, fmtStamp, roleLabel, realEmail } = MC;
   const S = () => MC.state;
   const ok = (m) => MC.toast(m);
   const run = (btn, fn, msg) => MC.withBusy(btn, async () => { await fn(); if (msg) ok(msg); await MC.refresh(); });
@@ -27,30 +27,56 @@
     $('#users-table').innerHTML = `<div class="scroll"><table class="t"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>${list.map((p) => {
       const seat = seatOf(s, p.id);
       const rl = p.role === 'judge' ? (seat ? 'Judge ' + seat : 'Judge') : roleLabel(p.role);
-      return `<tr><td><strong>${esc(p.full_name || '(no name)')}</strong>${p.id === s.me.id ? ' <span class="chip f">You</span>' : ''}<br><span class="small">${esc(p.email || '')}</span></td>
+      return `<tr><td><strong>${esc(p.full_name || '(no name)')}</strong>${p.id === s.me.id ? ' <span class="chip f">You</span>' : ''}<br><span class="small">Username: ${p.username ? `<strong class="uid">${esc(p.username)}</strong>` : 'none'}</span><br><span class="small">Email: ${realEmail(p.email) ? esc(p.email) : 'none'}</span></td>
         <td><span class="role ${esc(p.role || 'none')}">${esc(rl)}</span>${p.role === 'judge' && !seat ? '<br><span class="chip d">Not on panel</span>' : ''}</td>
         <td><span class="dot${p.active ? ' on' : ''}"></span>${p.active ? 'Active' : 'Deactivated'}</td>
         <td><button class="mini" data-uedit="${esc(p.id)}">Edit</button><button class="mini" data-uemail="${esc(p.id)}">Change email</button><button class="mini" data-upw="${esc(p.id)}">Reset password</button>${p.id === s.me.id ? '' : `<button class="mini" data-uact="${esc(p.id)}">${p.active ? 'Deactivate' : 'Activate'}</button><button class="mini danger" data-udel="${esc(p.id)}">Delete</button>`}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   }
   const roleOptions = (cur) => [{ value: 'judge', label: 'Judge' }, { value: 'head_judge', label: 'Head Judge' }, { value: 'site_admin', label: 'Site Admin' }, { value: '', label: 'No access' }].map((o) => o).filter((o) => o.value !== '' || cur !== undefined);
+  const USERNAME_HINT = '3 to 30 lowercase letters, numbers, dots, dashes or underscores. No spaces.';
+  const USERNAME_MSG = 'Usernames use 3 to 30 lowercase letters, numbers, dots, dashes or underscores (no spaces).';
+  const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  // "Send login email" only makes sense with a real email: switch it off and grey it out otherwise.
+  const linkMailBox = (form, emailOf) => {
+    const box = form.elements.namedItem('send_email'); if (!box) return;
+    const lbl = box.closest('label'); let wanted = box.checked;
+    const sync = () => { const has = !!emailOf(); box.disabled = !has; box.checked = has && wanted; lbl.classList.toggle('off', !has); lbl.title = has ? '' : 'No email: nothing to send. Tell the person their username and password yourself.'; };
+    box.addEventListener('change', () => { if (!box.disabled) wanted = box.checked; });
+    const e = form.elements.namedItem('email'); if (e) e.addEventListener('input', sync);
+    sync();
+  };
   async function addUser() {
     const v = await MC.dialog({ title: 'Add a user', ok: 'Create account', html: MAIL_NOTE('starting'), fields: [
       { name: 'full_name', label: 'Full name', required: true, maxlength: 100 },
-      { name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'off' },
+      { name: 'username', label: 'Username (what they type to sign in)', maxlength: 30, autocomplete: 'off', placeholder: 'e.g. delon', hint: USERNAME_HINT },
+      { name: 'email', label: 'Email (optional when there is a username)', type: 'email', autocomplete: 'off' },
       { name: 'role', label: 'Role', type: 'select', value: 'judge', options: roleOptions() },
       { name: 'password', label: 'Starting password (at least 8 characters)', type: 'text', required: true, minlength: 8, autocomplete: 'off' },
-      { name: 'send_email', label: 'Send login email (site link, login email, role, optional "Choose your own password" link)', type: 'checkbox', value: true },
-      { name: 'panel', label: 'Also add to the judges panel (Judges only)', type: 'checkbox', value: true }] });
+      { name: 'send_email', label: 'Send login email (only when there is an email: site link, login email, role, optional "Choose your own password" link)', type: 'checkbox', value: true },
+      { name: 'panel', label: 'Also add to the judges panel (Judges only)', type: 'checkbox', value: true }],
+      onOpen: (form) => {
+        const u = form.elements.namedItem('username'); u.setAttribute('autocapitalize', 'none'); u.setAttribute('spellcheck', 'false');
+        u.addEventListener('input', () => { const n = u.value.toLowerCase(); if (n !== u.value) u.value = n; });
+        linkMailBox(form, () => EMAIL_RE.test(form.elements.namedItem('email').value.trim()));
+      },
+      validate: (x) => {
+        x.username = MC.normUsername(x.username);
+        if (!x.username && !x.email) return ['Type a username or an email (or both).', 'username'];
+        if (x.username && !MC.USERNAME_RE.test(x.username)) return [USERNAME_MSG, 'username'];
+        if (x.email && !EMAIL_RE.test(x.email)) return ['Type a valid email address.', 'email'];
+        if (x.email && MC.isHiddenEmail(x.email)) return ['Emails ending in @mcrc.local are reserved. Leave the email empty instead.', 'email'];
+        return null;
+      } });
     if (!v) return;
     await MC.withBusy(null, async () => {
-      const r = await api.adminUsers('create_user', { full_name: v.full_name, email: v.email, role: v.role, password: v.password, add_to_panel: v.role === 'judge' && v.panel, send_email: v.send_email });
-      await mailResult(r, 'Account created for ' + v.full_name + '.', v.email); await MC.refresh();
+      const r = await api.adminUsers('create_user', { full_name: v.full_name, username: MC.normUsername(v.username), email: v.email, role: v.role, password: v.password, add_to_panel: v.role === 'judge' && v.panel, send_email: !!v.email && v.send_email });
+      await mailResult(r, 'Account created for ' + v.full_name + (v.username ? ' (username ' + MC.normUsername(v.username) + ')' : '') + '.', v.email); await MC.refresh();
     });
   }
   // Shared wording for the Add user and Reset password dialogs.
   const MAIL_NOTE = (kind) => `<p class="small">The ${kind === 'starting' ? 'starting' : 'new'} password works straight away and keeps working until the person changes it. Tell them the password yourself (in person or by phone); it is <strong>never</strong> put in the email.</p>
-    <p class="small">"Send login email" sends one email from Supabase with the site link, their login email, their role and an optional link to choose their own password. Supabase's free email only sends about 2 emails an hour, so if the limit is reached, untick it and just tell them.</p>`;
+    <p class="small">With a <strong>username</strong> the person signs in with the username and password; no email is needed. "Send login email" sends one email from Supabase with the site link, their login email, their role and an optional link to choose their own password. Supabase's free email only sends about 2 emails an hour, so if the limit is reached, untick it and just tell them.</p>`;
   async function mailResult(r, done, email) {
     if (r && r.warning) {
       await MC.dialog({ title: 'Saved, but no email was sent', cancel: false, ok: 'OK', html: '<p class="warn">' + esc(r.warning) + '</p>' });
@@ -59,19 +85,28 @@
   }
   async function editUser(id) {
     const s = S(); const p = s.profiles.find((x) => x.id === id);
-    const v = await MC.dialog({ title: 'Edit ' + (p.full_name || p.email), ok: 'Save', html: p.id === s.me.id ? '<p class="small">You can\'t change your own role.</p>' : '<p class="small">Only one Site Admin and one Head Judge are allowed. To swap the Head Judge, first change the current Head Judge to Judge.</p>', fields: [
+    const hid = MC.isHiddenEmail(p.email);
+    const v = await MC.dialog({ title: 'Edit ' + (p.full_name || p.username || realEmail(p.email)), ok: 'Save', html: (p.id === s.me.id ? '<p class="small">You can\'t change your own role.</p>' : '<p class="small">Only one Site Admin and one Head Judge are allowed. To swap the Head Judge, first change the current Head Judge to Judge.</p>') +
+      '<p class="small">Email: <strong>' + (realEmail(p.email) ? esc(p.email) : 'none') + '</strong> (use "Change email" to change it). ' + (hid ? 'This account signs in with its username only, so the username can be changed but not removed.' : 'A new or changed username works for sign-in at once; tell the person.') + '</p>', fields: [
       { name: 'full_name', label: 'Full name', value: p.full_name, required: true, maxlength: 100 },
-      { name: 'role', label: 'Role', type: 'select', value: p.role || '', options: roleOptions(p.role) }] });
+      { name: 'username', label: hid ? 'Username' : 'Username (optional)', value: p.username || '', maxlength: 30, autocomplete: 'off', hint: USERNAME_HINT },
+      { name: 'role', label: 'Role', type: 'select', value: p.role || '', options: roleOptions(p.role) }],
+      onOpen: (form) => { const u = form.elements.namedItem('username'); u.setAttribute('autocapitalize', 'none'); u.setAttribute('spellcheck', 'false'); },
+      validate: (x) => { x.username = MC.normUsername(x.username); if (x.username && !MC.USERNAME_RE.test(x.username)) return [USERNAME_MSG, 'username']; if (!x.username && hid) return ['This account has no email, so it needs a username to sign in.', 'username']; return null; } });
     if (!v) return;
     const patch = { full_name: v.full_name }; if (p.id !== s.me.id && (v.role || null) !== p.role) patch.role = v.role || null;
-    await run(null, () => api.updateProfile(id, patch), 'Saved.');
+    const u = MC.normUsername(v.username);
+    await run(null, async () => {
+      if (u !== (p.username || '')) await api.adminUsers('set_username', { user_id: p.id, username: u });
+      await api.updateProfile(id, patch);
+    }, 'Saved.');
   }
   // ---------- panel ----------
   function renderPanel(s) {
     const P = MC.panelRows(s);
     $('#panel-list').innerHTML = P.map((p) => `<article class="jrow"><div class="who"><strong>${esc(p.label)}</strong>${p.seat === 0 ? ' <span class="chip f">Required</span>' : ''}<span class="small">${esc(p.name)}</span></div>${p.seat === 0 ? '<span class="locked">Can\'t be removed</span>' : `<button type="button" class="mini danger" data-premove="${esc(p.judge_id)}">Remove</button>`}</article>`).join('');
     const free = s.profiles.filter((x) => x.role === 'judge' && x.active && !s.panel.some((p) => p.judge_id === x.id));
-    $('#panel-pick').innerHTML = free.length ? '<option value="">Select a judge account…</option>' + free.map((x) => `<option value="${esc(x.id)}">${esc(x.full_name)} (${esc(x.email)})</option>`).join('') : '<option value="">No judge accounts waiting. Add one under Users &amp; roles.</option>';
+    $('#panel-pick').innerHTML = free.length ? '<option value="">Select a judge account…</option>' + free.map((x) => `<option value="${esc(x.id)}">${esc(x.full_name)} (${esc(x.username || realEmail(x.email) || 'no login name')})</option>`).join('') : '<option value="">No judge accounts waiting. Add one under Users &amp; roles.</option>';
   }
   // ---------- readers ----------
   function renderReaders(s) {
@@ -193,16 +228,20 @@
     if (d.uedit) return editUser(d.uedit);
     if (d.uemail) {
       const p = s.profiles.find((x) => x.id === d.uemail);
-      const v = await MC.dialog({ title: 'Change login email for ' + (p.full_name || p.email), ok: 'Change email', html: '<p class="small">Now: <strong>' + esc(p.email) + '</strong>. The change is immediate (no confirmation email), so check the spelling. Tell the person to sign in with the new email; their password stays the same.</p>', fields: [{ name: 'email', label: 'New email', type: 'email', required: true, autocomplete: 'off' }] });
-      if (v) await run(t, () => api.adminUsers('update_email', { user_id: p.id, email: v.email }), 'Email changed.');
+      const cur = realEmail(p.email);
+      const v = await MC.dialog({ title: 'Change login email for ' + (p.full_name || p.username || cur), ok: 'Save email', html: '<p class="small">Now: <strong>' + (cur ? esc(cur) : 'none') + '</strong>. The change is immediate (no confirmation email), so check the spelling. Their password stays the same.' + (p.username ? ' They can still sign in with their username <strong class="uid">' + esc(p.username) + '</strong>.' : ' Tell the person to sign in with the new email.') + '</p>',
+        fields: [{ name: 'email', label: p.username ? 'New email (leave empty for no email)' : 'New email', type: 'email', autocomplete: 'off', value: cur }],
+        validate: (x) => { if (x.email && !EMAIL_RE.test(x.email)) return ['Type a valid email address.', 'email']; if (x.email && MC.isHiddenEmail(x.email)) return ['Emails ending in @mcrc.local are reserved. Leave the email empty instead.', 'email']; if (!x.email && !p.username) return ['This account has no username, so it needs an email. Set a username first (Edit).', 'email']; return null; } });
+      if (v) await run(t, () => api.adminUsers('update_email', { user_id: p.id, email: v.email }), v && v.email ? 'Email changed.' : 'Email removed. They sign in with their username.');
       return;
     }
     if (d.upw) {
       const p = s.profiles.find((x) => x.id === d.upw);
-      const v = await MC.dialog({ title: 'Reset password for ' + (p.full_name || p.email), ok: 'Set new password', html: MAIL_NOTE('new'), fields: [
+      const v = await MC.dialog({ title: 'Reset password for ' + (p.full_name || p.username || realEmail(p.email)), ok: 'Set new password', fields: [
         { name: 'pw', label: 'New password (at least 8 characters)', required: true, minlength: 8, autocomplete: 'off' },
-        { name: 'send_email', label: 'Send login email to ' + p.email + ' (optional "Choose your own password" link)', type: 'checkbox', value: true }] });
-      if (v) await MC.withBusy(t, async () => { const r = await api.adminUsers('reset_password', { user_id: p.id, password: v.pw, send_email: v.send_email }); await mailResult(r, 'Password reset. The new password works now.', p.email); await MC.refresh(); });
+        realEmail(p.email) ? { name: 'send_email', label: 'Send login email to ' + p.email + ' (optional "Choose your own password" link)', type: 'checkbox', value: true } : null].filter(Boolean),
+        html: MAIL_NOTE('new') + (realEmail(p.email) ? '' : '<p class="small"><strong>This account has no email</strong>, so no login email can be sent. Tell them the new password yourself' + (p.username ? '; they sign in with username <strong class="uid">' + esc(p.username) + '</strong>' : '') + '.</p>') });
+      if (v) await MC.withBusy(t, async () => { const r = await api.adminUsers('reset_password', { user_id: p.id, password: v.pw, send_email: !!realEmail(p.email) && v.send_email }); await mailResult(r, 'Password reset. The new password works now.', p.email); await MC.refresh(); });
       return;
     }
     if (d.uact) {

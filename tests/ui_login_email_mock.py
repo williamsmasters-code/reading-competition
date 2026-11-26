@@ -23,7 +23,7 @@ with sync_playwright() as p:
         pg.on('pageerror', lambda e: probs.append((sz, 'pageerror', str(e))))
         def fresh(): pg.goto(B + 'index.html'); pg.evaluate("localStorage.clear(); sessionStorage.clear()"); pg.goto('about:blank')
         def login(email, pw='Password-123', dest=None):
-            fresh(); pg.goto(B + 'login.html'); pg.fill('input[name=email]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
+            fresh(); pg.goto(B + 'login.html'); pg.fill('input[name=login]', email); pg.fill('input[name=password]', pw); pg.click('#f button[type=submit]')
             try: pg.wait_for_url('**/' + dest, timeout=10000); pg.wait_for_timeout(1200); return True
             except Exception: return False
         def submit(): pg.locator('.modal button[type=submit]').last.evaluate('b => b.click()'); pg.wait_for_timeout(2200)
@@ -34,9 +34,10 @@ with sync_playwright() as p:
             pg.click('nav.tabs [aria-controls=users]'); pg.wait_for_timeout(300)
             # 1. Add user, send login email (default on)
             pg.click('#add-user'); pg.wait_for_timeout(300)
-            ok(pg.is_checked('.modal [name=send_email]'), f'{sz}: "Send login email" is ticked by default')
+            ok(pg.is_disabled('.modal [name=send_email]') and not pg.is_checked('.modal [name=send_email]'), f'{sz}: "Send login email" is greyed out while there is no email')
             ok('never' in pg.inner_text('.modal') and '2 emails an hour' in pg.inner_text('.modal'), f'{sz}: dialog explains password is never emailed + the 2-an-hour limit')
             pg.fill('.modal [name=full_name]', f'Mock New Judge {n.upper()}'); pg.fill('.modal [name=email]', f'newjudge{n}@mock.test'); pg.fill('.modal [name=password]', 'Start-pass-11')
+            ok(pg.is_enabled('.modal [name=send_email]') and pg.is_checked('.modal [name=send_email]'), f'{sz}: "Send login email" is ticked by default once an email is typed')
             shot(f'dialog-add-user-{sz}')
             submit()
             mails = call('/mock/mail')

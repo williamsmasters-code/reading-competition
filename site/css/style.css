@@ -172,6 +172,9 @@ button.cellbtn:hover{border-color:var(--line)}
 .form .full{grid-column:1/-1}
 .form .chk,.chk{flex-direction:row;align-items:center;gap:.5rem;font-weight:800}
 .chk input{width:24px;height:24px;min-height:0;flex:0 0 24px}
+.form label .hint{font-weight:600}
+.chk.off{opacity:.55}
+.uid{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em}
 @media(min-width:600px){.form{grid-template-columns:1fr 1fr}}
 .event-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.7rem;margin:.55rem 0}
 .event-form input[type=time]{min-width:10.5rem;width:auto}
@@ -480,3 +483,4 @@ ul.crits{list-style:none}
 .rrow .acts .setupacts{display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
 @media (prefers-reduced-motion: reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media print{.tabs,.topbar,.demo-bar,.total-bar .bar-acts,.footer .btn{display:none!important}}
+.login #login-hint{margin:-.35rem 0 .3rem}
