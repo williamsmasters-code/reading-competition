@@ -14,7 +14,7 @@ const PORT = +(process.env.MOCK_PORT || 54321), FN = process.env.FN_URL || 'http
 const db = new PGlite();
 await db.exec(fs.readFileSync('supabase_shim.sql', 'utf8'));
 await db.exec(`alter table auth.users add column if not exists created_at timestamptz default now();`);
-for (const f of ['01_schema', '02_rls', '03_rpcs', '04_realtime', '05_storage', '07_email_sync', '08_setup', '09_usernames', '10_multi_round']) await db.exec(fs.readFileSync(`../supabase/${f}.sql`, 'utf8'));
+for (const f of ['01_schema', '02_rls', '03_rpcs', '04_realtime', '05_storage', '07_email_sync', '08_setup', '09_usernames', '10_multi_round', '11_reading_pieces']) await db.exec(fs.readFileSync(`../supabase/${f}.sql`, 'utf8'));
 await db.exec(`grant service_role to current_user;`).catch(() => {});
 const pw = new Map(), banned = new Set(), pendingEmail = new Map();
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -190,7 +190,7 @@ export async function seed() {
   for (let i = 1; i <= 4; i++) { const id = await mk(`judge${i}@mock.test`, 'judge', 'Mock Judge ' + i); await db.query('insert into public.panel (judge_id, seat) values ($1, $2)', [id, i]); }
   await mk('nobody@mock.test', null, 'No Role Person');
   await db.exec(`insert into public.readers (student_name, school, item, reading_date, round, district, position) values
-    ('Mock Reader One','Dover Gov''t','Just Harriet','2026-11-19','Round 1','ONE',1), ('Mock Reader Two','Harvey Vale Gov''t','Just Harriet','2026-11-19','Round 1','ONE',2)`);
+    ('Mock Reader One','Dover Gov''t','Just Harriet','2026-12-01','Round 1','ONE',1), ('Mock Reader Two','Harvey Vale Gov''t','Just Harriet','2026-12-01','Round 1','ONE',2)`);
 }
 await seed();
 server.listen(PORT, '127.0.0.1', () => console.log('mock supabase on', PORT));

@@ -99,7 +99,7 @@
     const editing = keep && keep.dataset.rname ? { n: keep.dataset.rname, v: keep.value } : null;
     root.innerHTML = `<section class="card" aria-labelledby="h-setup"><h2 id="h-setup">Competition setup</h2>
       <p class="small">These lists fill in the score sheet header (Item, Round, District) and the Excel export. The Head Judge and the Site Admin can both change them at any time, even during the competition. Nothing here resets the competition or changes any scores. Ranking stays one overall ranking.</p></section>
-      <div class="grid3">${itemsCard(s)}${roundsCard(s)}${districtsCard(s)}</div>${orderCard(s, isAdmin)}`;
+      <div class="grid3">${itemsCard(s)}${roundsCard(s)}${districtsCard(s)}</div>${MC.piecesCard ? MC.piecesCard(s, isAdmin) : ''}${orderCard(s, isAdmin)}`;
     root.querySelectorAll('.addrow2 input').forEach((x) => { if (vals[x.id]) x.value = vals[x.id]; });
     if (editing) { const el = root.querySelector(`[data-rname="${editing.n}"]`); if (el) { el.value = editing.v; el.focus(); } }
     else if (keepSel) { const el = root.querySelector('#' + keepSel); if (el) el.focus(); }

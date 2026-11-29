@@ -101,13 +101,17 @@
           q('items', '*', 'position'), q('rounds', '*', 'number'), q('districts', '*', 'position'), q('reader_rounds', '*', 'position')
         ]);
         [profiles, panel, readers, criteria, scores, sheets, event, fin, reqs, photos, items, rounds, districts, entries].forEach((r) => { if (r.error) throw new Error(friendly(r.error)); });
-        const ev = event.data || { event_date: '2026-11-19', start_time: null };
+        // Reading pieces (11_reading_pieces.sql): text only when unlocked. Kept in memory only,
+        // never in localStorage. null = not set up on the server yet (the panel stays hidden).
+        const pc = await c.rpc('get_reading_pieces');
+        const ev = event.data || { event_date: '2026-12-01', start_time: null };
         return addEntries({
           me, profiles: profiles.data, panel: panel.data, readers: readers.data, criteria: criteria.data,
           scores: scores.data, sheets: sheets.data,
           event: { event_date: ev.event_date, start_time: t5(ev.start_time) },
           final: fin.data || { status: 'open' }, requests: reqs.data || [],
           items: items.data || [], rounds: rounds.data || [], districts: districts.data || [],
+          pieces: pc.error ? null : (pc.data || []),
           photos: photos.data.map((p) => Object.assign({ url: c.storage.from(BUCKET).getPublicUrl(p.storage_path).data.publicUrl }, p))
         }, entries.data);
       },
@@ -148,6 +152,9 @@
         return ins;
       },
       setupChange: (action, args) => rpc('setup_change', { p_action: action, p_args: args || {} }),
+      // Site Admin: the reading piece (plain text) for an Item, see 11_reading_pieces.sql
+      setReadingPiece: (item, title, body, fileName) => rpc('set_reading_piece', { p_item: item, p_title: title || '', p_body: body, p_file_name: fileName || '' }),
+      removeReadingPiece: (item) => rpc('remove_reading_piece', { p_item: item }),
       // rounds: [{round_no, item_id|null}] = the rounds this reader reads in (item_id null = round default)
       setReaderRounds: (id, district, rounds, clear) => rpc('set_reader_rounds', { p_reader: id, p_district: district || null, p_rounds: rounds, p_clear: !!clear }),
       moveEntry: (id, to) => rpc('move_entry', { p_entry: id, p_to: to }),
@@ -227,6 +234,16 @@
     const DEMO_USERNAMES = { 'u-head': 'example.head', 'u-j1': 'example.judge.a', 'u-j2': 'example.judge.b', 'u-j3': 'example.judge.c', 'u-j4': 'example.judge.d', 'u-j5': 'example.judge.e' };
     const COMMENTS = ['EXAMPLE: Clear and confident.', 'EXAMPLE: Lovely expression.', 'EXAMPLE: Watch the pace.', '', '', ''];
 
+    // EXAMPLE placeholder pieces only. The real pieces are uploaded by the Site Admin on the live
+    // site and are never in these files.
+    function demoPieces() {
+      const ph = (n) => ['EXAMPLE placeholder text. The real reading piece is uploaded by the Site Admin on the live site and is never stored in the website files.',
+        'Sample reading text, paragraph two. Judges can follow along here while the reader reads aloud, to check accuracy, phrasing and punctuation.',
+        'Sample reading text, paragraph three. The panel scrolls on its own, so the score sheet stays where it is.',
+        'Sample reading text, paragraph four. ' + n + ' ends here.'].join('\n\n');
+      return [{ item_id: 'i1', title: 'EXAMPLE piece for Just Harriet', body: ph('The first example piece'), file_name: 'example-1.docx', updated_at: now() },
+        { item_id: 'i2', title: 'EXAMPLE piece: The Kite Festival', body: ph('The second example piece'), file_name: 'example-2.docx', updated_at: now() }];
+    }
     function seed(scenario) {
       const P = (id, full_name, email, role) => ({ id, full_name, email, role, username: DEMO_USERNAMES[id] || null, active: true, created_at: now() });
       const profiles = [P('u-admin', 'Example Admin', 'example.admin@example.com', 'site_admin'), P('u-head', 'Example Head Judge', 'example.head.judge@example.com', 'head_judge'),
@@ -236,7 +253,7 @@
       const panel = [{ judge_id: 'u-head', seat: 0 }, { judge_id: 'u-j1', seat: 1 }, { judge_id: 'u-j2', seat: 2 }, { judge_id: 'u-j3', seat: 3 }, { judge_id: 'u-j4', seat: 4 }];
       const schools = [["Example Reader A", "Mt Pleasant Gov't", 4.2], ["Example Reader B", "Dover Gov't", 3.8], ["Example Reader C", "Hillsborough Gov't", 4.7],
         ["Example Reader D", "Harvey Vale Gov't", 3.7], ["Example Reader E", "St Thomas Aquinas Catholic", 3.1], ["Example Reader F", "Our Lady of the Rosary Catholic", 4.55]];
-      const readers = schools.map((s, i) => ({ id: 'r' + (i + 1), position: i + 1, student_name: s[0], school: s[1], reading_date: '2026-11-19', district_id: 'd1', _q: s[2] }));
+      const readers = schools.map((s, i) => ({ id: 'r' + (i + 1), position: i + 1, student_name: s[0], school: s[1], reading_date: '2026-12-01', district_id: 'd1', _q: s[2] }));
       const items = [{ id: 'i1', title: 'Just Harriet', position: 1 }, { id: 'i2', title: 'EXAMPLE: The Kite Festival', position: 2 }];
       const rounds = [{ number: 1, name: '', default_item_id: 'i1' }, { number: 2, name: '', default_item_id: 'i2' }];
       // every reader reads in every round: entry id e<round>_<reader>, e.g. e2_3 = reader 3 in round 2
@@ -261,8 +278,9 @@
         fill(1, 2, 0, 10, 'draft'); fill(1, 2, 1, 10, 'draft'); fill(1, 2, 3, 10, 'draft'); fill(1, 2, 2, 8, 'draft');
       }
       readers.forEach((r) => { delete r._q; });
-      const st = { v: 3, scenario: scenario || 'mid', profiles, panel, readers, entries, criteria, scores, sheets, items, rounds, districts,
-        event: { event_date: '2026-11-19', start_time: '09:00' }, final: fin, requests: [], photos: [], audit: [] };
+      const pieces = demoPieces();
+      const st = { v: 3, pieces, scenario: scenario || 'mid', profiles, panel, readers, entries, criteria, scores, sheets, items, rounds, districts,
+        event: { event_date: '2026-12-01', start_time: '09:00' }, final: fin, requests: [], photos: [], audit: [] };
       relabel(st);
       if (scenario === 'posted') publish(st, 'u-head');
       return st;
@@ -280,6 +298,7 @@
     function load() {
       try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) { st = null; }
       if (!st || st.v !== 3) { st = seed('mid'); save(true); return; }
+      if (!st.pieces) { st.pieces = demoPieces(); save(true); } // demo saved before reading pieces existed
       if (st.profiles.some((p) => p.username === undefined)) { // demo saved before usernames existed
         st.profiles.forEach((p) => { if (p.username === undefined) p.username = DEMO_USERNAMES[p.id] || null; if (p.id === 'u-j5' && p.username) p.email = p.username + '@mcrc.local'; });
         save(true);
@@ -298,6 +317,18 @@
     const published = () => st.final.status === 'published';
     const reader = (id) => st.readers.find((r) => r.id === id) || fail('That reader no longer exists.');
     const entry = (id) => st.entries.find((e) => e.id === id) || fail('That reader is no longer in this round.');
+    // Same unlock rule as _piece_unlocked() in 11_reading_pieces.sql
+    const defItem = (n) => (st.rounds.find((r) => r.number === n) || {}).default_item_id || null;
+    const pieceUnlocked = (item) => st.entries.some((e) => e.judging_status !== 'not_opened' && ((e.item_id || defItem(e.round_no)) === item || defItem(e.round_no) === item));
+    function piecesFor(m) {
+      if (!m || ['judge', 'head_judge', 'site_admin'].indexOf(m.role) === -1) return [];
+      return st.items.slice().sort(byPos).map((i) => {
+        const p = (st.pieces || []).find((x) => x.item_id === i.id); const un = pieceUnlocked(i.id);
+        const rounds = Array.from(new Set(st.rounds.filter((r) => r.default_item_id === i.id).map((r) => r.number).concat(st.entries.filter((e) => e.item_id === i.id).map((e) => e.round_no)))).sort((a, b) => a - b);
+        return { item_id: i.id, item_title: i.title, title: p && (un || m.role === 'site_admin') ? p.title : '', word_count: p ? p.body.split(/\s+/).filter(Boolean).length : 0,
+          has_piece: !!p, unlocked: un, rounds, body: p && un ? p.body : null, updated_at: p ? p.updated_at : null };
+      });
+    }
     const rlabel = (n) => { const r = st.rounds.find((x) => x.number === n); return (r && String(r.name || '').trim()) || 'Round ' + n; };
     const entryLabel = (e) => ((st.readers.find((r) => r.id === e.reader_id) || {}).student_name || '') + ' (' + rlabel(e.round_no) + ')';
     const nextPos = (round) => Math.max(0, ...st.entries.filter((e) => e.round_no === round).map((e) => e.position)) + 1;
@@ -336,8 +367,24 @@
           panel: st.panel.slice().sort((a, b) => a.seat - b.seat), readers: st.readers.slice().sort(byPos), criteria: st.criteria.slice().sort(byPos),
           scores: st.scores.filter(mine), sheets: st.sheets.filter(mine), event: st.event, final: st.final,
           requests: mgr ? st.requests : [], photos: st.photos,
-          items: st.items.slice().sort(byPos), rounds: st.rounds.slice().sort((a, b) => a.number - b.number), districts: st.districts.slice().sort(byPos)
+          items: st.items.slice().sort(byPos), rounds: st.rounds.slice().sort((a, b) => a.number - b.number), districts: st.districts.slice().sort(byPos),
+          pieces: piecesFor(m)
         }), clone(st.entries));
+      },
+      // ---- Reading pieces; mirrors 11_reading_pieces.sql ----
+      async setReadingPiece(item, title, body, fileName) {
+        if (!isAdmin()) fail('Only the Site Admin can upload reading pieces.');
+        if (!st.items.some((x) => x.id === item)) fail('That item no longer exists.');
+        const b = String(body || '').replace(/\r\n/g, '\n').trim(); if (!b) fail('The file has no text in it.');
+        if (b.length > 100000) fail('The piece is too long (more than 100,000 characters).');
+        st.pieces = st.pieces.filter((x) => x.item_id !== item);
+        st.pieces.push({ item_id: item, title: String(title || '').trim().slice(0, 200), body: b, file_name: String(fileName || '').slice(0, 200), updated_at: now() });
+        log('set_reading_piece', { item }); save(); return { ok: true, word_count: b.split(/\s+/).length };
+      },
+      async removeReadingPiece(item) {
+        if (!isAdmin()) fail('Only the Site Admin can remove reading pieces.');
+        if (!st.pieces.some((x) => x.item_id === item)) fail('There is no reading piece for that item.');
+        st.pieces = st.pieces.filter((x) => x.item_id !== item); log('remove_reading_piece', { item }); save();
       },
       async publicLanding() {
         return clone({ event_date: st.event.event_date, start_time: st.event.start_time, published: published(), published_at: published() ? st.final.published_at : null,
@@ -470,7 +517,7 @@
           if (n) fail('"' + it.title + '" is set for ' + n + ' reader(s). Change them to another item first.');
           const rd = st.rounds.find((r) => r.default_item_id === it.id);
           if (rd) fail('"' + it.title + '" is the default item for ' + rl(rd.number) + '. Pick another default first.');
-          st.items = st.items.filter((x) => x !== it);
+          st.items = st.items.filter((x) => x !== it); st.pieces = (st.pieces || []).filter((x) => x.item_id !== it.id);
         } else if (action === 'set_round_count') {
           const n = +a.count; if (!(n >= 1 && n <= 20)) fail('Pick between 1 and 20 rounds.');
           const mx = Math.max(0, ...st.rounds.map((r) => r.number));

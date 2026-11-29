@@ -130,7 +130,7 @@
     const firstImg = triggers[0].querySelector('img');
     const src = triggers[0].getAttribute('href') || (firstImg && firstImg.getAttribute('src')) || 'assets/flyer/flyer.webp';
     const alt = (firstImg && firstImg.getAttribute('alt')) ||
-      'Event flyer for the Michelle Coy Reading Competition: Thursday, 19th November 2026, 9:00 a.m., at Our Lady of the Rosary Catholic.';
+      'Event flyer for the Michelle Coy Reading Competition: Thursday, 19th November 2026, 9:00 a.m., at Our Lady of the Rosary Catholic. The competition has moved to Tuesday, December 1, 2026 at 9:00 a.m.';
     const lb = document.createElement('div');
     lb.className = 'lb';
     lb.hidden = true;

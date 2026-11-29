@@ -4,7 +4,7 @@
   'use strict';
   const MC = window.MC;
   const { $, esc, api, fmtDate, fmtStamp, ordinal } = MC;
-  let sheet = null, pick = null, lastOpen;
+  let sheet = null, piece = null, pick = null, lastOpen;
 
   // Running order: one list per round (all of Round 1 goes before Round 2). Each row is an entry.
   function renderOrder(s) {
@@ -32,6 +32,8 @@
     }).join('') + '</optgroup>' : '').join('');
     if (!sheet) sheet = MC.ScoreSheet($('#sheet'));
     sheet.show(s, pick);
+    if (!piece && MC.PiecesPanel) piece = MC.PiecesPanel($('#piece'));
+    if (piece) piece.show(s, pick);
   }
   function renderAll(s) {
     $('#all-table').innerHTML = MC.scoresTable(s);
@@ -107,7 +109,7 @@
     renderOrder(s); MC.renderSetup(s, $('#setup'), false); renderSheet(s, first); renderAll(s); renderPanel(s); renderFinal(s);
     if (first) {
       MC.tabs($('.tabs'));
-      $('#hj-pick').onchange = (e) => { pick = e.target.value; sheet.show(MC.state, pick); };
+      $('#hj-pick').onchange = (e) => { pick = e.target.value; sheet.show(MC.state, pick); if (piece) piece.show(MC.state, pick); };
       $('#ev-form').onsubmit = async (e) => {
         e.preventDefault(); const t = $('#ev-time').value;
         await MC.withBusy(e.submitter, async () => { await api.setStartTime(t || null); MC.toast(t ? 'Start time saved.' : 'Start time cleared.'); await MC.refresh(); });

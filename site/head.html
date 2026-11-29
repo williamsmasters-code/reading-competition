@@ -31,7 +31,7 @@
   <div id="order" role="tabpanel" aria-label="Running order">
     <section class="card" aria-labelledby="h-event">
       <h2 id="h-event">Event details</h2>
-      <p class="small">The competition date is <strong id="ev-date">Thursday, November 19, 2026</strong>. Set the start time in Grenada time (AST). This is the only schedule shown on the public landing page; there is no venue listed.</p>
+      <p class="small">The competition date is <strong id="ev-date">Tuesday, December 1, 2026</strong>. Set the start time in Grenada time (AST). This is the only schedule shown on the public landing page; there is no venue listed.</p>
       <form class="event-form" id="ev-form">
         <label>Start time<input type="time" name="t" id="ev-time"></label>
         <button type="submit" class="btn">Save</button>
@@ -52,7 +52,7 @@
     <h2 id="h-score">My score sheet</h2>
     <p class="small">Your own judging card, the same criteria the other judges use. Scores are 1 to 5 and save as you go. Turn in with <strong>Finalize my scores</strong> when the reader is done.</p>
     <div class="form" style="grid-template-columns:1fr"><label>Reader<select id="hj-pick"></select></label></div>
-    <div id="sheet"></div>
+    <div class="score-split"><div id="sheet"></div><aside id="piece" class="piece-panel" aria-label="Reading piece" hidden></aside></div>
   </section>
 
   <section class="card" id="all" role="tabpanel" aria-labelledby="h-all" hidden>
@@ -83,6 +83,7 @@
 <script src="js/api.js"></script>
 <script src="js/console.js"></script>
 <script src="js/scoresheet.js"></script>
+<script src="js/pieces.js"></script>
 <script src="js/export.js"></script>
 <script src="js/setup.js"></script>
 <script src="js/head.js"></script>

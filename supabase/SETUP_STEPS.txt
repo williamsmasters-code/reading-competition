@@ -1,7 +1,7 @@
 MICHELLE COY READING COMPETITION - SETUP STEPS (going live)
 ===========================================================
 Nothing below has been done yet. Each step that touches Supabase or GitHub needs
-Daniel's OK first. Do them in this order. Competition day: Thursday, November 19, 2026.
+Daniel's OK first. Do them in this order. Competition day: Tuesday, December 1, 2026.
 
 BEFORE YOU START
 - Supabase free plan: 2 active projects per account. Carriacou Connect already uses one,
@@ -40,10 +40,11 @@ BEFORE YOU START
                         login_email() lookup). Existing accounts keep their emails.
      10_multi_round.sql readers in several rounds: one entry per reader per round, scores and
                         score sheets per round, a running order per round (see MULTI-ROUND below).
+     11_reading_pieces.sql  reading pieces for the judges (see READING PIECES below). Run after 10.
    All files are safe to run again (idempotent). 08_setup.sql can be run before or after
    seed_readers.sql. If 02_rls.sql is ever run again, run 08_setup.sql again after it.
    If 02, 03 or 08 is ever run again, run 10_multi_round.sql again after it (02, 03 and 08
-   put back the old one-round functions; 10 replaces them again).
+   put back the old one-round functions; 10 replaces them again). 11 can be run again at any time.
 
    STATUS (Nov 10, 2026, about 7:05 PM AST): 01-05, seed_readers, 07 and 08_setup are all
    applied on the live project (vauivlcifbtrjfxkdspi). The 6 readers map to Just Harriet /
@@ -85,7 +86,7 @@ BEFORE YOU START
       (config.js itself is never committed).
 
 8. SMOKE TEST ON THE LIVE SITE
-   - Landing page loads, shows "2026 Competition: Thursday, November 19, 2026", no EXAMPLE DATA bar.
+   - Landing page loads, shows "2026 Competition: Tuesday, December 1, 2026", no EXAMPLE DATA bar.
    - Sign in as each role once and change the temporary password (top bar).
    - Head Judge: set the start time; check it shows on the landing page.
    - Do not open or score real readers before the day: the live site has no "reset"
@@ -202,3 +203,28 @@ COMBINED GO-LIVE ORDER (usernames + multi-round; each step needs Daniel's OK)
       "Round 2: News Item"; Head Judge > Running order shows Round 1 then Round 2. Do not
       open judging for real readers before the day.
    Steps 1-2 can be done any time before 3-4. Steps 3 and 4 go together, 3 first.
+
+READING PIECES (11_reading_pieces.sql, Nov 29, 2026)
+   The text of each reading piece lives ONLY in the reading_pieces table. It is never in the
+   website files or the GitHub repo. RLS is on with no policies and no table rights for anon or
+   signed-in users, so nobody can read the table directly. get_reading_pieces() gives the text
+   only to an active Judge, Head Judge or Site Admin, and only once the Head Judge has opened
+   judging for a reader in a round that reads that Item (it then stays open). Before that it
+   gives the Item name, word count and "locked" (the piece title only to the Site Admin).
+   Only the Site Admin uploads, replaces or removes a piece (Setup > Reading pieces > Upload
+   .docx). The browser turns the Word file into plain text; the file itself is not kept.
+   Resetting the demo data (every entry back to "not opened") locks the pieces again.
+
+GO-LIVE ORDER (reading pieces + December 1 date; each step needs Daniel's OK)
+   1. Run supabase/11_reading_pieces.sql (Dashboard > SQL Editor, paste, Run).
+      Check: the last query lists Narrative and News Item, uploaded = false, unlocked = false.
+   2. Run supabase/ops/set_event_date_2026-12-01.sql.
+      Check: event 2026-12-01 09:00, every reader's date 2026-12-01.
+   3. Push the site (git push; service worker v1.2.7). Reload the site once on every device.
+   4. Site Admin > Setup > Reading pieces: upload the Narrative and News Item Word files.
+      They show as Uploaded + Locked. Do NOT open judging for a real reader before the day,
+      or the piece for that round unlocks for the judges.
+   5. Optional: paste the updated supabase/email-templates/reset-password.html (it now says
+      Tuesday, December 1, 2026) into Dashboard > Authentication > Emails > Reset password.
+   6. The flyer image on the landing page still says Thursday, 19th November. Send a new
+      flyer image to swap it in.

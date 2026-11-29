@@ -3,7 +3,7 @@
   'use strict';
   const MC = window.MC;
   const { $, esc } = MC;
-  let sheet = null, current = null, show = null, lastOpen;
+  let sheet = null, piece = null, current = null, show = null, lastOpen;
   // One row per entry (a reader in one round), grouped by round; the round's Item shows on the row.
   function rowFor(s, r, i) {
     const sh = MC.sheetOf(s, r.id, s.me.id); const t = MC.sheetTotal(s, r.id, s.me.id);
@@ -33,11 +33,13 @@
     lastOpen = openId;
     if (current && !s.entries.some((r) => r.id === current)) current = null;
     sheet.show(s, current);
+    if (!piece && MC.PiecesPanel) piece = MC.PiecesPanel($('#piece'));
+    if (piece) piece.show(s, current);
     if (first) { show = MC.tabs($(".tabs")); }
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pick]'); if (!b) return;
-    current = b.dataset.pick; sheet.show(MC.state, current); show('score'); window.scrollTo(0, 0);
+    current = b.dataset.pick; sheet.show(MC.state, current); if (piece) piece.show(MC.state, current); show('score'); window.scrollTo(0, 0);
   });
   MC.startConsole({ roles: ['judge'], onState: render });
 })();
