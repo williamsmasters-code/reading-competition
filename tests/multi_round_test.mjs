@@ -40,7 +40,7 @@ ok(RID.length === 6 && (await q('select count(*)::int n from readers where round
 await as(H, async () => { await q('select open_reader($1)', [RID[0]]); });
 await as(J1, async () => { await q('select save_scores($1,$2)', [RID[0], items([4, 4])]); });
 
-await run('10_multi_round'); await run('10_multi_round');
+await run('10_multi_round'); await run('10_multi_round'); await run('12_closed_round_guard');
 ok(true, '10_multi_round.sql ran twice (idempotent)');
 const E = async (round) => (await q('select rr.id, rr.reader_id, rr.position, rr.judging_status, rr.item_id from reader_rounds rr where round_no=$1 order by position', [round]));
 let e1 = await E(1), e2 = await E(2);
@@ -123,15 +123,16 @@ ok((await q('select count(*)::int n from scores where entry_id=$1', [e2r0.id]))[
 const all = [H, J1, J2];
 e1 = await E(1); e2 = await E(2);
 const entries = e1.concat(e2);
-await as(H, async () => { for (const e of e1) await q('select open_entry($1, true)', [e.id]); await q('select close_entry($1)', [e1[e1.length - 1].id]); });
-for (const [ji, j] of all.entries()) await as(j, async () => {
-  for (const e of e1) {
+// 12: each entry is scored and turned in while it is open (the Head Judge opens them in turn)
+for (const e of e1) {
+  await as(H, async () => { await q('select open_entry($1, true)', [e.id]); });
+  for (const [ji, j] of all.entries()) await as(j, async () => {
     const ri = RID.indexOf(e.reader_id);
-    if (j === J1 && ri === 0) await q('select reopen_entry_sheet($1,$2)', [e.id, J1]).catch(() => {});
     await q('select save_entry_scores($1,$2)', [e.id, items(C.map((_, ci) => 1 + ((ri + ci + ji) % 5)))]);
     await q('select turn_in_entry($1)', [e.id]);
-  }
-});
+  });
+}
+await as(H, async () => { await q('select close_entry($1)', [e1[e1.length - 1].id]); });
 await as(H, async () => {
   const x = await err(() => q('select finalize_results()'));
   ok(x && /every round/.test(x), 'finalize blocked while Round 2 is not closed: ' + x);
@@ -140,13 +141,15 @@ await as(H, async () => {
   const y = await err(() => q('select finalize_results()'));
   ok(y && /not turned in/.test(y), 'finalize blocked until every judge turns in every Round 2 sheet: ' + y);
 });
-for (const [ji, j] of all.entries()) await as(j, async () => {
-  for (const e of e2) {
+for (const e of e2) {
+  await as(H, async () => { await q('select open_entry($1, true)', [e.id]); });
+  for (const [ji, j] of all.entries()) await as(j, async () => {
     const ri = RID.indexOf(e.reader_id);
     await q('select save_entry_scores($1,$2)', [e.id, items(C.map((_, ci) => 1 + ((ri * 2 + ci + ji + 1) % 5)))]);
     await q('select turn_in_entry($1)', [e.id]);
-  }
-});
+  });
+}
+await as(H, async () => { await q('select close_entry($1)', [e2[e2.length - 1].id]); });
 await as(H, async () => {
   const snap = (await q('select finalize_results() v'))[0].v;
   ok(snap.length === 6, 'finalized: 6 ranked readers (one place per reader, not per round)');

@@ -317,6 +317,12 @@
     const published = () => st.final.status === 'published';
     const reader = (id) => st.readers.find((r) => r.id === id) || fail('That reader no longer exists.');
     const entry = (id) => st.entries.find((e) => e.id === id) || fail('That reader is no longer in this round.');
+    const entryWritable = (id) => {
+      const e = entry(id);
+      if (e.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
+      if (e.judging_status === 'closed') fail('Judging is closed for this reader. Ask the Head Judge to open judging again if you need to finish or change this sheet.');
+      return e;
+    };
     // Same unlock rule as _piece_unlocked() in 11_reading_pieces.sql
     const defItem = (n) => (st.rounds.find((r) => r.number === n) || {}).default_item_id || null;
     const pieceUnlocked = (item) => st.entries.some((e) => e.judging_status !== 'not_opened' && ((e.item_id || defItem(e.round_no)) === item || defItem(e.round_no) === item));
@@ -390,10 +396,11 @@
         return clone({ event_date: st.event.event_date, start_time: st.event.start_time, published: published(), published_at: published() ? st.final.published_at : null,
           results: published() ? st.final.results : [], photos: st.photos.map((p) => ({ url: p.url, caption: p.caption })) });
       },
+      // Mirrors _entry_write_check() in 12_closed_round_guard.sql: scores change only while judging is open.
       async saveScores(eid, items) {
         const m = me(); if (!m || !onPanel(m.id)) fail('Only judges on the panel can score.');
         if (published()) fail('Results have been posted, so scores are locked.');
-        const e = entry(eid); if (e.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
+        entryWritable(eid); const e = entry(eid);
         const sh = st.sheets.find((s) => s.entry_id === eid && s.judge_id === m.id);
         if (sh && sh.status === 'turned_in') fail('You have already turned in this sheet. Ask the Head Judge to reopen it.');
         items.forEach((it) => {
@@ -409,7 +416,8 @@
       async turnIn(eid) {
         const m = me(); if (!m || !onPanel(m.id)) fail('Only judges on the panel can score.');
         if (published()) fail('Results have been posted, so scores are locked.');
-        const e = entry(eid); if (e.judging_status === 'not_opened') fail('The Head Judge has not opened judging for this reader yet.');
+        entryWritable(eid); const e = entry(eid);
+        if (st.sheets.some((s) => s.entry_id === eid && s.judge_id === m.id && s.status === 'turned_in')) fail('You have already turned in this sheet.');
         const missing = st.criteria.filter((c) => !st.scores.some((s) => s.entry_id === eid && s.judge_id === m.id && s.criterion_id === c.id && s.score != null)).length;
         if (missing) fail('Please score every criterion before you finalize (' + missing + ' still unscored).');
         let sh = st.sheets.find((s) => s.entry_id === eid && s.judge_id === m.id);

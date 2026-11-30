@@ -27,13 +27,22 @@
     lastOpen = open ? open.id : null;
     $('#hj-pick').innerHTML = MC.roundsOf(s).map((rd) => rd.entries.length ? `<optgroup label="${esc(rd.label)}">` + rd.entries.map((r) => {
       const sh = MC.sheetOf(s, r.id, s.me.id);
-      const tag = r.judging_status === 'not_opened' ? ' (not opened)' : sh && sh.status === 'turned_in' ? ' (turned in)' : r.judging_status === 'open' ? ' (open now)' : '';
+      const tag = r.judging_status === 'not_opened' ? ' (not opened)' : sh && sh.status === 'turned_in' ? ' (turned in)' : r.judging_status === 'open' ? ' (open now)' : ' (closed)';
       return `<option value="${esc(r.id)}"${r.id === pick ? ' selected' : ''}>${esc(r.student_name)} · ${esc(r.round)}${tag}</option>`;
     }).join('') + '</optgroup>' : '').join('');
     if (!sheet) sheet = MC.ScoreSheet($('#sheet'));
     sheet.show(s, pick);
     if (!piece && MC.PiecesPanel) piece = MC.PiecesPanel($('#piece'));
     if (piece) piece.show(s, pick);
+  }
+  // Panel judges who have not turned in their sheet for this entry yet. Once judging is closed they
+  // can no longer score or finalize it (12_closed_round_guard.sql), so the Head Judge is warned first.
+  function notTurnedIn(s, eid) {
+    return MC.panelRows(s).filter((p) => { const sh = MC.sheetOf(s, eid, p.judge_id); return !(sh && sh.status === 'turned_in'); });
+  }
+  function unfinishedNote(s, eid) {
+    const left = notTurnedIn(s, eid);
+    return left.length ? `<p class="warn">Not turned in yet: <strong>${left.map((p) => esc(p.label) + ' (' + esc(p.name) + ')').join(', ')}</strong>. After judging closes they can no longer score or finalize this sheet, unless you open judging for this reader again.</p>` : '';
   }
   function renderAll(s) {
     $('#all-table').innerHTML = MC.scoresTable(s);
@@ -122,16 +131,19 @@
     const o = e.target.closest('[data-open]'), c = e.target.closest('[data-close]'), ro = e.target.closest('[data-reopen]'), d = e.target.closest('[data-detail]');
     if (o) {
       const r = s.entries.find((x) => x.id === o.dataset.open); const cur = s.entries.find((x) => x.judging_status === 'open');
-      if (cur) { const yes = await MC.confirmBox('Close ' + cur.student_name + ' first?', `<p>Judging is still open for <strong>${esc(cur.student_name)}</strong> (${esc(cur.round)}). Close it and open <strong>${esc(r.student_name)}</strong> (${esc(r.round)})?</p>`, 'Close and open next'); if (!yes) return; }
+      if (cur) { const yes = await MC.confirmBox('Close ' + cur.student_name + ' first?', `<p>Judging is still open for <strong>${esc(cur.student_name)}</strong> (${esc(cur.round)}). Close it and open <strong>${esc(r.student_name)}</strong> (${esc(r.round)})?</p>${unfinishedNote(s, cur.id)}`, 'Close and open next'); if (!yes) return; }
       else if (r.judging_status === 'closed') { const yes = await MC.confirmBox('Open judging again?', `<p>${esc(r.student_name)} was already judged in ${esc(r.round)}. Open judging again so judges can finish or re-score?</p>`, 'Open judging'); if (!yes) return; }
       await MC.withBusy(o, async () => { await api.openEntry(r.id, !!cur); MC.toast('Judging open for ' + r.student_name + ' (' + r.round + ').'); await MC.refresh(); });
     } else if (c) {
+      const r = s.entries.find((x) => x.id === c.dataset.close);
+      if (r && notTurnedIn(s, r.id).length) { const yes = await MC.confirmBox('Close judging for ' + r.student_name + '?', `<p>Close judging for <strong>${esc(r.student_name)}</strong> (${esc(r.round)})?</p>${unfinishedNote(s, r.id)}`, 'Close judging'); if (!yes) return; }
       await MC.withBusy(c, async () => { await api.closeEntry(c.dataset.close); MC.toast('Judging closed.'); await MC.refresh(); });
     } else if (ro) {
       const [rid, jid] = ro.dataset.reopen.split('|'); const r = s.entries.find((x) => x.id === rid); const p = MC.panelRows(s).find((x) => x.judge_id === jid);
-      const yes = await MC.confirmBox('Reopen this sheet?', `<p>${esc(p.label)} (${esc(p.name)}) will be able to edit their scores for <strong>${esc(r.student_name)}</strong> in ${esc(r.round)} again, then turn them in again.</p>`, 'Reopen for editing');
+      const closedNow = r.judging_status === 'closed';
+      const yes = await MC.confirmBox('Reopen this sheet?', `<p>${esc(p.label)} (${esc(p.name)}) will be able to edit their scores for <strong>${esc(r.student_name)}</strong> in ${esc(r.round)} again, then turn them in again.</p>${closedNow ? '<p class="warn">Judging is closed for this reader, so they can edit only after you open judging for this reader again (Running order tab).</p>' : ''}`, 'Reopen for editing');
       if (!yes) return;
-      await MC.withBusy(ro, async () => { await api.reopenSheet(rid, jid); MC.toast('Sheet reopened.'); await MC.refresh(); });
+      await MC.withBusy(ro, async () => { await api.reopenSheet(rid, jid); MC.toast(closedNow ? 'Sheet reopened. Open judging for this reader again so the judge can edit it.' : 'Sheet reopened.'); await MC.refresh(); });
     } else if (d) {
       const [rid, jid] = d.dataset.detail.split('|'); MC.showDetail(s, rid, jid);
     }

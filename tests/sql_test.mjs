@@ -15,11 +15,11 @@ async function q(sql, params) { return (await db.query(sql, params)).rows; }
 async function err(fn) { try { await fn(); return null; } catch (e) { return e.message; } }
 
 await db.exec(fs.readFileSync('supabase_shim.sql', 'utf8'));
-for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql', '10_multi_round.sql']) {
+for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql', '10_multi_round.sql', '12_closed_round_guard.sql']) {
   await db.exec(fs.readFileSync(S + f, 'utf8')); console.log('ran', f);
 }
 // re-run idempotency
-for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql', '10_multi_round.sql']) {
+for (const f of ['01_schema.sql', '02_rls.sql', '03_rpcs.sql', '04_realtime.sql', '05_storage.sql', '07_email_sync.sql', '08_setup.sql', '09_usernames.sql', 'seed_readers.sql', '10_multi_round.sql', '12_closed_round_guard.sql']) {
   await db.exec(fs.readFileSync(S + f, 'utf8'));
 }
 console.log('re-ran all files (idempotent)');
@@ -137,14 +137,17 @@ await as(H, async () => {
 });
 // complete everything
 const all = [H, ...J];
-await as(H, async () => { for (const r of R) { await q('select open_entry($1, true)', [r]); } await q('select close_entry($1)', [R[5]]); });
-for (const [ji, j] of all.entries()) await as(j, async () => {
-  for (const [ri, r] of R.entries()) {
+// 12: a sheet can only be scored / turned in while judging is open, so the Head Judge opens
+// each reader in turn and every judge finishes before the next one is opened.
+for (const [ri, r] of R.entries()) {
+  await as(H, async () => { await q('select open_entry($1, true)', [r]); });
+  for (const [ji, j] of all.entries()) await as(j, async () => {
     const v = C.map((_, ci) => 1 + ((ri * 3 + ci + ji) % 5));
     await q('select save_entry_scores($1,$2)', [r, items(v, 'c')]);
     await q('select turn_in_entry($1)', [r]);
-  }
-});
+  });
+}
+await as(H, async () => { await q('select close_entry($1)', [R[5]]); });
 await as(A, async () => {
   ok(!!(await err(() => q('select finalize_results()'))), 'Site Admin cannot finalize (Head Judge only)');
   await q("select add_to_panel($1)", [J5]);

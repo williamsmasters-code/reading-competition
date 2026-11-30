@@ -87,7 +87,7 @@ with sync_playwright() as p:
         tab('score'); ok('Mock Final' in pg.inner_text('#sheet .meta'), 'live: judge sheet follows the open Round 2 entry')
         pg.locator('#sheet .crit').first.locator('.score-btn[data-score="4"]').click(); pg.wait_for_timeout(2500); pg.evaluate("MC.refresh()"); pg.wait_for_timeout(1000)
         ok(pg.evaluate(f"MC.state.scores.filter(x => x.entry_id === '{e2r2}' && x.score === 4).length") == 1, 'live: save_entry_scores saved a Round 2 draft')
-        login('head@mock.test', 'head.html'); tab('order'); pg.click(f'#order-list [data-close="{e2r2}"]'); pg.wait_for_timeout(1500)
+        login('head@mock.test', 'head.html'); tab('order'); pg.click(f'#order-list [data-close="{e2r2}"]'); pg.wait_for_timeout(400); ok('Not turned in yet' in pg.inner_text('.modal'), 'live: closing with sheets not turned in asks to confirm and names who'); modal_ok(); pg.wait_for_timeout(1500)
         # Edit details: take reader 2 out of Round 2 (has a draft -> confirm and clear)
         tab('setup'); pg.click(f'#setup .rdlist [data-rdetails="{r2}"]'); pg.wait_for_timeout(300)
         pg.uncheck('.modal input[name=rr_2]'); pg.locator('.modal button[type=submit]').evaluate('b => b.click()'); pg.wait_for_timeout(500)

@@ -10,9 +10,11 @@
     const who = (extra) => `<div class="rinfo"><span class="ord" aria-hidden="true">${i + 1}</span><div class="rwho"><strong>${esc(r.student_name)}</strong>${extra}<span class="small">${esc(r.school)} · ${esc(r.round)} · ${esc(r.item || 'No item')}</span></div></div>`;
     if (sh && sh.status === 'turned_in') return `<article class="rrow">${who('')}<div class="acts"><span class="op t">Turned in · ${t.total}</span><button type="button" class="btn ghost" data-pick="${esc(r.id)}">View scores</button></div></article>`;
     if (r.judging_status === 'not_opened') return `<article class="rrow lock">${who(' <span class="locktag">🔒 Locked</span>')}<div class="acts"><span class="op w">Not opened yet</span><button type="button" class="btn ghost" disabled>Can't score yet</button></div></article>`;
+    // closed and not turned in: read-only now (12_closed_round_guard.sql); the judge can still look at it
+    if (r.judging_status === 'closed') return `<article class="rrow">${who('')}<div class="acts"><span class="op c">Closed${sh || t.scored ? ' · not turned in · ' + t.scored + '/' + s.criteria.length : ''}</span><button type="button" class="btn ghost" data-pick="${esc(r.id)}">View</button></div></article>`;
     const isOpen = r.judging_status === 'open';
-    const label = sh || t.scored ? (isOpen ? 'Continue scoring' : 'Continue draft') : 'Score now';
-    return `<article class="rrow${isOpen ? ' now' : ''}">${who(isOpen ? ' <span class="nowtag">Now reading</span>' : '')}<div class="acts">${sh || t.scored ? `<span class="op d">My draft saved · ${t.scored}/${s.criteria.length}</span>` : isOpen ? '<span class="op o">Open now</span>' : '<span class="op c">Closed</span>'}<button type="button" class="btn${isOpen ? '' : ' ghost'}" data-pick="${esc(r.id)}">${label}</button></div></article>`;
+    const label = sh || t.scored ? 'Continue scoring' : 'Score now';
+    return `<article class="rrow${isOpen ? ' now' : ''}">${who(isOpen ? ' <span class="nowtag">Now reading</span>' : '')}<div class="acts">${sh || t.scored ? `<span class="op d">My draft saved · ${t.scored}/${s.criteria.length}</span>` : '<span class="op o">Open now</span>'}<button type="button" class="btn${isOpen ? '' : ' ghost'}" data-pick="${esc(r.id)}">${label}</button></div></article>`;
   }
   const grouped = (s, list) => MC.roundsOf(s).map((rd) => {
     const es = list.filter((e) => e.round_no === rd.number); if (!es.length) return '';

@@ -12,7 +12,9 @@
     const sheet = () => MC.sheetOf(s, readerId, me());
     // readerId is the entry id (one reader in one round); the entry carries name, school, item and round.
     const reader = () => (s.entries || []).find((r) => r.id === readerId);
-    const locked = () => !reader() || reader().judging_status === 'not_opened' || (sheet() && sheet().status === 'turned_in') || s.final.status === 'published';
+    // Scores change only while the Head Judge has judging OPEN for this reader in this round (12_closed_round_guard.sql).
+    const isClosed = () => !!reader() && reader().judging_status === 'closed';
+    const locked = () => !reader() || reader().judging_status !== 'open' || (sheet() && sheet().status === 'turned_in') || s.final.status === 'published';
     const seatLabel = () => { const p = s.panel.find((x) => x.judge_id === me()); return p ? MC.panelLabel(p) : 'Not on the panel'; };
 
     function fromServer() { // merge server values for criteria the judge isn't editing right now
@@ -44,7 +46,9 @@
       } catch (e) {
         failed = true; keepPending();
         setSave('Not saved yet: ' + e.message + ' Retrying…', true);
-        if (!/turned in|posted|locked|not opened/i.test(e.message)) retryT = setTimeout(flush, 5000);
+        // no point retrying these; closed: the changes stay on this device and go if judging is opened again
+        if (!/turned in|posted|locked|not opened|closed/i.test(e.message)) retryT = setTimeout(flush, 5000);
+        if (/closed/i.test(e.message)) { setSave('Not saved: judging is closed for this reader.', true); MC.refresh && MC.refresh(); }
         return false;
       } finally { saving = false; }
     }
@@ -112,8 +116,10 @@
       }).join('');
     }
 
+    // what the banner + buttons depend on: judging status, my sheet status, posted (re-render when any changes)
+    const sig = () => [reader() ? reader().judging_status : '', sheet() ? sheet().status : '', s.final.status].join('|');
     function render() {
-      el.dataset.locked = String(locked());
+      el.dataset.locked = String(locked()); el.dataset.sig = sig();
       const r = reader();
       if (!r) { el.innerHTML = '<p class="placeholder">Pick a reader from the list to score.</p>'; return; }
       const ro = locked(); const sh = sheet();
@@ -122,7 +128,8 @@
       const reason = s.final.status === 'published' ? '<div class="posted"><p><strong>Results have been posted.</strong> Scores are locked.</p></div>'
         : sh && sh.status === 'turned_in' ? (s.me.role === 'head_judge' ? '<div class="posted"><p><strong>Turned in.</strong> This sheet is read-only. To change it, reopen it from the All judges\' scores tab.</p></div>' : '<div class="posted"><p><strong>Turned in and sent to the Head Judge.</strong> This sheet is read-only. Ask the Head Judge if you need to change anything.</p></div>')
           : r.judging_status === 'not_opened' ? '<div class="warn">🔒 The Head Judge has not opened judging for this reader yet.</div>'
-            : `<p class="note">Drafts save automatically as you score. You can change them until you finalize.${r.judging_status === 'closed' ? ' Judging for this reader is closed, but you can still finish your sheet.' : ''}</p>`;
+            : isClosed() ? `<div class="warn" data-closed role="status"><strong>🔒 Judging is closed for this reader.</strong> ${s.me.role === 'head_judge' ? 'To finish or change this sheet, open judging for this reader again from the Running order tab.' : 'Your sheet can no longer be changed or finalized. Ask the Head Judge to open judging again if you need to finish it.'}${dirty.size ? ` ${dirty.size === 1 ? '1 change' : dirty.size + ' changes'} made on this device did not reach the server before judging closed. They are kept here and will be sent if judging is opened again.` : ''}</div>`
+              : '<p class="note">Drafts save automatically as you score. You can change them until you finalize.</p>';
       const head = layout === 'table'
         ? '<div class="sheet-head" aria-hidden="true"><div>#</div><div>Item</div><div class="h-score">Score</div><div>Comments</div></div>'
         : layout === 'cards'
@@ -159,7 +166,7 @@
         </div>
         <div class="total-bar">
           <div>Total <strong data-total>${total()}</strong><span class="savestate" data-save aria-live="polite">${ro ? '' : dirty.size ? (failed ? 'Not saved yet. Retrying…' : 'Saving…') : 'All changes saved ✓'}</span></div>
-          ${ro ? `<span class="chip f" style="font-size:.85rem;padding:.35rem .7rem">${sh && sh.status === 'turned_in' ? 'Turned in' : 'Read-only'}</span>` :
+          ${ro ? `<span class="chip f" style="font-size:.85rem;padding:.35rem .7rem">${sh && sh.status === 'turned_in' ? 'Turned in' : isClosed() ? 'Judging closed' : 'Read-only'}</span>` :
             '<div class="bar-acts"><button class="btn ghost" type="button" data-act="save">Save draft</button><button class="btn" type="button" data-act="final">Finalize my scores</button></div>'}
         </div>`;
       syncRoving();
@@ -196,6 +203,7 @@
       const a = e.target.closest('[data-act]'); if (!a) return;
       if (a.dataset.act === 'save') { const ok = await flush(); if (ok) toast('Draft saved.'); return; }
       if (a.dataset.act === 'final') {
+        if (locked()) { render(); return; }
         if (checkMissing(false)) return;
         const r = reader();
         const yes = await MC.confirmBox('Finalize your scores?', `<p>Turn in your scores for <strong>${esc(r.student_name)}</strong> (total ${total()}). After you finalize, this sheet becomes read-only. ${s.me.role === 'head_judge' ? 'You can reopen it later from the All judges\' scores tab.' : 'Ask the Head Judge if you need to change anything.'}</p>`, 'Finalize my scores');
@@ -203,7 +211,7 @@
         a.disabled = true;
         if (!(await flush())) { a.disabled = false; toast('Your scores could not be saved yet, so they were not turned in. Check the connection and try again.', true); return; }
         try { await api.turnIn(readerId); toast('Turned in. Thank you!'); await MC.refresh(); }
-        catch (err) { a.disabled = false; toast(err.message, true); }
+        catch (err) { a.disabled = false; toast(err.message, true); if (/closed/i.test(err.message)) await MC.refresh(); }
       }
     });
     el.addEventListener('keydown', (e) => {
@@ -257,12 +265,12 @@
         if (rid !== readerId) { if (readerId) await flush(); readerId = rid; draft = {}; dirty = new Set(); failed = false; s = state; loadPending(); fromServer(); render(); return; }
         s = state;
         // keep focus/typing intact: only re-render if something besides my own unsaved edits changed
-        const before = JSON.stringify(draft); const lockedBefore = el.dataset.locked;
+        const before = JSON.stringify(draft); const lockedBefore = el.dataset.locked; const sigBefore = el.dataset.sig;
         fromServer();
-        const lk = String(locked());
+        const lk = String(locked()); const changed = lockedBefore !== lk || sigBefore !== sig();
         const ae = document.activeElement;
         const focusText = ae && el.contains(ae) && (ae.classList.contains('comment-in') || (ae.tagName === 'TEXTAREA' && ae.closest('.comment-lab')));
-        if (JSON.stringify(draft) !== before || lockedBefore !== lk || el.querySelectorAll('.crit').length !== s.criteria.length) { if (!focusText || lockedBefore !== lk) render(); }
+        if (JSON.stringify(draft) !== before || changed || el.querySelectorAll('.crit').length !== s.criteria.length) { if (!focusText || changed) render(); }
       },
       flush, get readerId() { return readerId; }
     };
@@ -279,6 +287,6 @@ window.MC.flushAllPending = async function (s) {
       const items = Object.entries(p).map(([cid, v]) => ({ criterion_id: cid, score: v.score, comment: v.comment || '' }));
       if (items.length && (s.entries || []).some((r) => r.id === rid)) await window.MC.api.saveScores(rid, items);
       localStorage.removeItem(k);
-    } catch (e) { if (/turned in|posted|locked|no longer/i.test(e.message)) localStorage.removeItem(k); }
+    } catch (e) { if (/turned in|posted|locked|no longer/i.test(e.message)) localStorage.removeItem(k); } // closed / not opened: kept for if judging is opened again
   }
 };
