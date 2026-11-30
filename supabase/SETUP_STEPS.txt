@@ -228,3 +228,21 @@ GO-LIVE ORDER (reading pieces + December 1 date; each step needs Daniel's OK)
       Tuesday, December 1, 2026) into Dashboard > Authentication > Emails > Reset password.
    6. The flyer image on the landing page still says Thursday, 19th November. Send a new
       flyer image to swap it in.
+
+READING PIECE PANEL (Expand + adjustable width, Nov 30, 2026; service worker v1.2.8)
+   Site-only change (no new SQL). The judge panel no longer shows a piece title or a
+   "Round · Item" caption in the header (the round tab already names them). The header is
+   "Reading piece", "Smaller text" / "Bigger text", Expand, Hide, and the round tabs.
+   On a laptop the panel starts at the same width as before (clamp(19rem, 30vw, 27rem)).
+   The judge can drag the divider or use the arrow keys on it; the width is remembered
+   on that device and is clamped so the score sheet and comments stay usable. The divider
+   is hidden on a phone or tablet (the panel
+   still folds above the sheet). Expand opens a large reader (about 78% wide on a laptop,
+   full screen on a phone or tablet). "Back to scoring" or Escape closes it and returns
+   focus to Expand. The text-size setting applies in the reader too. The Setup upload
+   field is labelled "Label (shown only on this Setup card)"; that label still appears
+   on the Setup card with the word count, not in the judge panel. The admin Read dialog
+   is headed with the item name (Narrative or News Item).
+   Push the site (git push; service worker v1.2.8) only with Daniel's OK, then reload
+   the site once on every device. Do not open judging for a real reader before the day.
+
