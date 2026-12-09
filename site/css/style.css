@@ -578,3 +578,13 @@ body.piece-expanded{overflow:hidden}
   .score-split.piece-hidden .piece-show{height:100%;flex-direction:column;padding:.6rem 0;justify-content:flex-start}
   .piece-show .vt{writing-mode:vertical-rl;font-size:.85rem}
 }
+
+/* ---------- Landing: Facebook post section (Layout Option A) ----------
+   The embed iframe is fixed at 500 x 812. The wrapper is at most 500px wide and shrinks with the
+   screen; landing.js scales the iframe to the wrapper's width so nothing overflows on phones. */
+.fb-scale{position:relative;width:100%;max-width:500px;margin:.2rem auto 0;aspect-ratio:500/812;overflow:hidden;border-radius:.75rem;background:#fff}
+.fb-scale iframe{position:absolute;top:0;left:0;width:500px;height:812px;border:0;transform-origin:0 0;display:block}
+.fb-center{display:flex;flex-direction:column;align-items:center}
+.fb-center>*{width:100%}
+.fb-fallback{text-align:center;font-size:.9rem;color:var(--brown);margin-top:.75rem}
+.fb-fallback a{color:var(--green)}

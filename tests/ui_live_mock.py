@@ -44,7 +44,7 @@ with sync_playwright() as p:
         pg.goto(B + 'index.html'); pg.wait_for_timeout(2000)
         t = pg.inner_text('body')
         ok('EXAMPLE DATA' not in t.upper(), 'live: no demo banner when configured')
-        ok('Tuesday, December 1, 2026' in t and 'Starts' not in t, 'live: banner date, no start time yet (from public_landing RPC)')
+        ok(pg.locator('#when').count() == 0 and 'Starts' not in pg.inner_text('header.banner'), 'live: banner shows no event date or start time')
         login('nobody@mock.test', None); ok('does not have access' in pg.inner_text('#msg'), 'live: no-role account refused at sign-in')
         login('judge1@mock.test', None, 'wrong-pass'); ok('do not match' in pg.inner_text('#msg'), 'live: wrong password message')
         login('judge1@mock.test', 'judge.html'); ok('Mock Judge 1' in pg.inner_text('body'), 'live: judge signed in')
@@ -55,7 +55,7 @@ with sync_playwright() as p:
         pg.locator('[data-open]').first.click(); pg.wait_for_timeout(1500)
         ok(pg.locator('.nowtag').count() == 1, 'live: Head Judge opened reader 1 (open_entry RPC)')
         tab('score'); ok(score_and_turn_in(4), 'live: Head Judge scored + turned in reader 1')
-        pg.goto(B + 'index.html'); pg.wait_for_timeout(1500); ok('Starts 9:30' in pg.inner_text('body'), 'live: landing shows start time set by Head Judge')
+        pg.goto(B + 'index.html'); pg.wait_for_timeout(1500); ok(pg.locator('#when').count() == 0 and 'Starts' not in pg.inner_text('header.banner'), 'live: landing banner still shows no start time after the Head Judge set one (date removed from the landing page)')
         for j in range(1, 5):
             login(f'judge{j}@mock.test', 'judge.html'); tab('score')
             ok(score_and_turn_in(3 if j % 2 else 4), f'live: judge {j} scored + turned in reader 1 (save_scores + turn_in_sheet)')

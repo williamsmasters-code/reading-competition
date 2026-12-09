@@ -41,7 +41,7 @@ with sync_playwright() as p:
         pg.goto(BASE + 'index.html?demo=1&scenario=mid'); pg.wait_for_timeout(500)
         if sz == 'laptop':
             t = pg.inner_text('body')
-            ok('Tuesday, December 1, 2026' in t, 'landing: banner says Tuesday, December 1, 2026')
+            ok(pg.locator('#when').count() == 0, 'landing: banner shows no event date (removed)')
             ok('EXAMPLE placeholder' not in t, 'landing: no piece text on the public page')
             shot('landing-dec1-laptop')
         clear_piece_prefs()

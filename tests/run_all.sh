@@ -45,5 +45,6 @@ runone ui_setup python3 ui_setup.py
 runone ui_rounds python3 ui_rounds.py
 runone ui_pieces python3 ui_pieces.py
 runone ui_closed_round python3 ui_closed_round.py
+runone ui_landing_static python3 ui_landing_static.py   # static 2026 results + Facebook post section (own server on :8768)
 for t in ui_live_mock ui_email_mock ui_login_email_mock ui_username_mock ui_pieces_live ${EXTRA_LIVE:-}; do if [ -n "${ONLY:-}" ] && [[ " $ONLY " != *" $t "* ]]; then continue; fi; restart_backend && runone $t python3 $t.py; done
 echo; echo "===== SUMMARY"; for k in "${!RES[@]}"; do echo "$k: ${RES[$k]}"; done | sort

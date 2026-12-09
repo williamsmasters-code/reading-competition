@@ -1,11 +1,16 @@
-// Public landing page: start time banner, published results, photo gallery. Public data only (public_landing()).
+// Public landing page.
+// LIVE: the 2026 Results are written directly into index.html (the published results of 7 Dec 2026),
+// so they show even though the database is gone. The live landing page does NOT call Supabase:
+// a failed request could only replace the saved results or add console errors. The (empty) photo
+// gallery stays hidden. The banner shows no event date or start time.
+// DEMO (?demo=1, example data kept in this browser): unchanged. The demo backend still fills in the
+// photo gallery and the results, so the demo can show "before results" / "posted".
 (function () {
   'use strict';
   const { $, esc, fmtDate, fmtTime, fmtStamp, ordinal, api } = window.MC;
   const MED = ['🥇', '🥈', '🥉'];
   function render(d) {
-    const year = (d.event_date || '2026').slice(0, 4);
-    $('#when').textContent = '📅 ' + year + ' Competition: ' + fmtDate(d.event_date) + (d.start_time ? ' · Starts ' + fmtTime(d.start_time) : '');
+    // The event date / start time is no longer shown on the public landing page.
     const photos = d.photos || [];
     $('#photos').hidden = $('#nav-photos').hidden = photos.length === 0;
     $('#gallery').innerHTML = photos.map((p) => `<figure><img src="${esc(p.url)}" alt="${esc(p.caption || 'Photo from the competition')}" loading="lazy">${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('');
@@ -28,12 +33,31 @@
   }
   async function load() {
     try { render(await api.publicLanding()); }
-    catch (e) { console.warn(e); $('#results-body').innerHTML = '<p class="placeholder">🌟 The results will appear here after the Head Judge posts the final results on competition day.</p>'; }
+    catch (e) { console.warn(e); }   // demo only: keep whatever the page already shows
   }
-  load();
-  if (api.demo) api.subscribe(load);
-  setInterval(() => { if (!document.hidden) load(); }, 60000);   // results day: refresh every minute
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  if (api.demo) {
+    load();
+    api.subscribe(load);
+    setInterval(() => { if (!document.hidden) load(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  }
+
+  // Facebook post (Layout Option A): the embed is a fixed 500 x 812 iframe. Its wrapper is at most
+  // 500px wide and shrinks with the screen; scale the iframe down to the wrapper's width so it
+  // never overflows on phones (checked at 360px).
+  const box = document.querySelector('[data-fb-scale]');
+  if (box) {
+    const W = 500, H = 812;
+    const fit = () => {
+      const f = box.querySelector('iframe'); if (!f) return;
+      const s = Math.min(1, box.clientWidth / W);
+      f.style.transform = 'scale(' + s + ')';
+      box.style.height = Math.ceil(H * s) + 'px';
+    };
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+    window.addEventListener('resize', fit);
+    fit();
+  }
 })();
 
 
@@ -130,7 +154,7 @@
     const firstImg = triggers[0].querySelector('img');
     const src = triggers[0].getAttribute('href') || (firstImg && firstImg.getAttribute('src')) || 'assets/flyer/flyer.webp';
     const alt = (firstImg && firstImg.getAttribute('alt')) ||
-      'Event flyer for the Michelle Coy Reading Competition: Thursday, 19th November 2026, 9:00 a.m., at Our Lady of the Rosary Catholic. The competition has moved to Tuesday, December 1, 2026 at 9:00 a.m.';
+      'Event flyer for the Michelle Coy Reading Competition: Thursday, 19th November 2026, 9:00 a.m., at Our Lady of the Rosary Catholic.';
     const lb = document.createElement('div');
     lb.className = 'lb';
     lb.hidden = true;
